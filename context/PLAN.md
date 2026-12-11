@@ -1,0 +1,393 @@
+# Implementation Plan: Veterinary Clinic Management API
+
+## Summary
+
+The project is a bare Spring Boot 4.2.0 / Java 21 skeleton (base package `com.tomas.vetclinic`). It already has Web MVC, Data JPA, Validation, Actuator, H2 and the matching test starters. It has no security or JWT dependency yet, and `application.properties` only sets the application name. The plan builds foundations first: error handling, then security and JWT with employees. Next come the CRUD entities (owners, pets, price list) and search, then the audit infrastructure. The appointment core follows: a pure, separately tested state machine, then transitions, line items and prescriptions, and payments. The last increments cover the cross-cutting rules (soft-delete guards, pet history) and an end-to-end hardening pass. Every increment keeps `./mvnw verify` green.
+
+## Assumptions
+
+Each point below is a decision where TASK.md is ambiguous. Please review them.
+
+1. Package layout is feature-based under `com.tomas.vetclinic`: `common` (errors, base classes), `security`, `employee`, `owner`, `pet`, `catalog` (service and medication), `appointment`, `audit`, `search`. DTOs are Java records, and entities are never exposed directly.
+2. JWT is HMAC-signed (HS256). The secret and expiry are configured in `application.properties` (`app.jwt.secret`, `app.jwt.expiration-minutes`) with a dev default, and tests override the secret. The library is whichever Spring Security JWT support resolves cleanly with Boot 4.2 (for example the oauth2 resource server starter with Nimbus). Plain `jjwt` is the fallback. The implementer picks one and records the choice in the INC-02 commit.
+3. Passwords are hashed with BCrypt. A default ADMIN is seeded at startup only when no employee exists, with credentials from properties (dev default `admin` / `admin123`). This is needed so the system can be bootstrapped, and it is not a new feature. Test profiles seed their own users.
+4. Error JSON format for all errors: `{ "timestamp", "status", "error", "message", "path", "details": [ {"field","message"} ] }`. Mapping: 400 validation or malformed input, 401 unauthenticated, 403 forbidden, 404 not found, 409 business rule violation, invalid transition, or unique constraint conflict.
+5. Money is `BigDecimal` with precision 12, scale 2. Appointment date and time is a `LocalDateTime`. Audit timestamps are `Instant`. The schema uses only portable types (no H2-specific SQL). `spring.jpa.hibernate.ddl-auto=create-drop` is used for H2 dev and tests, with no migration tool.
+6. Lists are paginated (Spring `Pageable`, default size 20) and return `Page` JSON. Filters are optional query parameters.
+7. DELETE semantics:
+   - Owner and pet: soft delete.
+   - Employee: deactivate (`active=false`). Inactive employees cannot log in, and their historical appointments are kept.
+   - Service and medication: hard delete, answered with 409 if they are referenced by a line item or prescription.
+8. Authorization matrix:
+   - Reads of owners, pets, services, medications and search are open to ADMIN and VET.
+   - Writes of owners, pets, employees, services and medications, and the audit log read, are ADMIN only.
+   - Appointment creation is ADMIN only, and the creator becomes the responsible admin.
+   - Line items, prescriptions and clinical-note edits (anamnesis, diagnosis, examination notes) are done by the assigned VET only.
+   - Payments are registered by ADMIN only.
+9. A VET who requests a single appointment assigned to another vet gets 403. List and history endpoints silently restrict a VET to their own appointments (a vet-filter parameter naming another vet returns an empty result). Pet history follows the same rule, so a VET sees only their own appointments of a pet. ADMIN sees all.
+10. Rollback means moving one step back along the reverse of an edge in the state diagram, ADMIN only, with a reason and an audit entry:
+    - CHECKED_IN to BOOKED
+    - IN_PROGRESS to CHECKED_IN
+    - ON_HOLD to IN_PROGRESS
+    - READY to IN_PROGRESS
+    - PAID to READY
+    - CLOSED to PAID is not allowed because CLOSED is terminal.
+    - Rolling back out of CANCELLED is not allowed.
+    - ON_HOLD to IN_PROGRESS by an ADMIN is treated as a rollback (reason required). By the assigned VET it is the normal forward edge.
+    - Payments and line items are not deleted by a rollback.
+11. Payments are accepted only while the appointment is `READY`, because the flow is "discharge and pay". Payments are never deleted or edited. Registering a payment writes one audit entry (rule 7).
+12. READY to PAID with a total of 0 (no line items) is allowed, since the balance is exactly zero.
+13. Audit entries: one per status change, one per line-item add, one per line-item remove, and one per payment. Prescription changes and clinical-note edits do not change the total, so they write no audit entry. Old and new values are stored as short JSON or text strings (status, or total and balance).
+14. Line-item requests carry `serviceId` or `medicationId` (exactly one of them), `quantity` (at least 1) and optional `performerId`. `performerId` defaults to the acting VET and must be an active employee.
+15. One transition endpoint receives the target status: `POST /api/appointments/{id}/transitions` with body `{ "targetStatus", "reason" }`. The state machine decides whether it is a forward move, a cancellation or a rollback.
+16. Soft-deleted pets and owners cannot get new appointments (409). They still appear inside existing appointments and in pet history.
+17. Search is a case-insensitive "contains" match on owner full name, owner phone and pet name, and an exact match on chip number. It returns only active owners and pets.
+18. Appointment scheduling in the past, double-booking and availability checks are not enforced (out of scope).
+19. Integration tests use `@SpringBootTest` with MockMvc and a test-only helper that issues JWTs for seeded ADMIN and VET users. The Boot 4 modular test starters already in `pom.xml` are used, and `spring-boot-starter-security-test` is added in INC-02.
+
+---
+
+### INC-01: Foundations - error handling, configuration, health
+- Status: pending
+- Goal: Provide the consistent JSON error contract and base configuration that every later increment relies on, and expose `/actuator/health`.
+- Depends on: none
+- Scope:
+  - `application.properties`: H2 in-memory datasource, `ddl-auto=create-drop`, `open-in-view=false`, actuator exposure limited to `health`, `spring.jackson` ISO date config.
+  - `common` package: `ErrorResponse` record (format in Assumption 4), `ApiException` hierarchy (`NotFoundException` 404, `ConflictException` 409, `BusinessRuleException` as a 409 subtype or equivalent), and `GlobalExceptionHandler` (`@RestControllerAdvice`).
+  - The handler maps `MethodArgumentNotValidException`, `ConstraintViolationException`, `HttpMessageNotReadableException` and type mismatch to 400 with `details`. It maps `DataIntegrityViolationException` to 409. A catch-all returns 500 without a stack trace.
+  - `BaseEntity` (id generated, `createdAt`) as a `@MappedSuperclass`, with JPA auditing only if needed.
+  - A throwaway test-only controller (in `src/test`) that triggers each error type.
+- Completion criteria:
+  - `GET /actuator/health` returns 200 with `{"status":"UP"}` (MockMvc test).
+  - Tests prove that an invalid body gives 400 with a populated `details` field and message, a thrown `NotFoundException` gives 404, a `ConflictException` gives 409, and a malformed JSON body gives 400. All use the Assumption 4 JSON shape.
+  - `./mvnw verify` passes.
+- Covers: 8 (error format), Acceptance 1, 2
+
+### INC-02: Security, JWT authentication and Employee entity
+- Status: pending
+- Goal: Make the API stateless-secured, with a login endpoint issuing JWTs and role-based authorization, so all later endpoints are protected from the start.
+- Depends on: INC-01
+- Scope:
+  - Add dependencies: `spring-boot-starter-security`, the JWT support chosen under Assumption 2, and `spring-boot-starter-security-test` (test scope).
+  - `Employee` entity: fullName, role enum (`ADMIN`, `VET`), specialization (nullable), unique username, passwordHash, active flag. `EmployeeRepository`.
+  - `POST /api/auth/login` (`{username, password}`) returns `{token, tokenType, expiresAt, role}`. Wrong credentials or an inactive employee return 401 in the standard error format.
+  - `SecurityConfig`: stateless sessions, CSRF off, `/api/auth/login` and `/actuator/health` public, everything else authenticated, and a JWT filter or resource server reading the role claim as `ROLE_ADMIN` or `ROLE_VET`. Method security enabled (`@EnableMethodSecurity`).
+  - JSON `AuthenticationEntryPoint` (401) and `AccessDeniedHandler` (403) using `ErrorResponse`.
+  - `CurrentUser` helper exposing employee id, username and role from the security context.
+  - Bootstrap seeding of the default ADMIN (Assumption 3).
+  - Test support: a `TestUsers` or JWT helper that creates ADMIN and VET employees and returns bearer tokens.
+  - A test-only endpoint pair (`@PreAuthorize("hasRole('ADMIN')")` and an authenticated-only one) to verify the rules.
+- Completion criteria:
+  - Login with valid credentials returns 200 and a token. Wrong password returns 401. An inactive employee returns 401.
+  - A request with no token to a protected path returns 401 with the JSON error body.
+  - A VET token on the ADMIN-only test endpoint returns 403 with the JSON error body. An ADMIN token gets 200.
+  - An expired or tampered token returns 401.
+  - `/actuator/health` is still reachable without a token.
+  - The stored password hash is not the plain password (BCrypt).
+  - `./mvnw verify` passes.
+- Covers: 2 (roles), 7 (authentication endpoint), 8 (Spring Security JWT), Acceptance 2, 3
+
+### INC-03: Employee CRUD
+- Status: pending
+- Goal: Let ADMIN manage clinic staff accounts.
+- Depends on: INC-02
+- Scope:
+  - `/api/employees`: `POST`, `GET /{id}`, `GET` (paginated; optional filters `role` and `active`), `PUT /{id}`, `DELETE /{id}` (deactivate, Assumption 7). All ADMIN only.
+  - DTOs with Bean Validation: fullName not blank, username not blank and 3 to 50 characters, a password of at least 8 characters on create (optional on update, re-hashed if given), role required, specialization allowed only for VET (optional).
+  - A duplicate username returns 409. The response never includes the password hash.
+  - An ADMIN cannot deactivate themself (409).
+- Completion criteria:
+  - An ADMIN creates a VET and the new VET can log in via `/api/auth/login`.
+  - A blank fullName returns 400 with a `details` entry for that field. A duplicate username returns 409.
+  - A VET token on any `/api/employees` endpoint returns 403, and no token returns 401.
+  - After DELETE, the employee has `active=false` and login returns 401, while GET still returns the record.
+  - The response JSON contains no `passwordHash` or `password` field.
+  - `./mvnw verify` passes.
+- Covers: 7 (CRUD for employees), Acceptance 3, 4
+
+### INC-04: Owner CRUD with soft delete
+- Status: pending
+- Goal: Manage clients (pet owners) with unique phone, validation and soft deletion.
+- Depends on: INC-02
+- Scope:
+  - `Owner` entity: fullName, unique phone, email, `deleted` flag (and optional `deletedAt`). A DB index on phone (the unique constraint plus an explicit `@Index`).
+  - `/api/owners`: `POST` (ADMIN), `GET /{id}` (ADMIN and VET), `GET` list paginated (ADMIN and VET, active only), `PUT /{id}` (ADMIN), `DELETE /{id}` (ADMIN, soft delete).
+  - Validation: fullName not blank, phone not blank and matching a simple phone pattern, email valid format (optional, per Assumption: nullable).
+  - A duplicate phone returns 409 (also among soft-deleted owners, because the DB constraint stays). GET of a soft-deleted owner by id returns 404. The rule-9 guard is added in INC-14, and a hook (`OwnerService.softDelete`) is prepared for it.
+- Completion criteria:
+  - Creating an owner with a blank name returns 400. Creating one with an existing phone returns 409 with a clear message.
+  - A deleted owner is absent from `GET /api/owners` and `GET /api/owners/{id}` returns 404.
+  - A VET can GET but gets 403 on POST, PUT and DELETE.
+  - The unique and index constraints on phone exist (verified by a repository test that saves two owners with the same phone and expects `DataIntegrityViolationException`).
+  - `./mvnw verify` passes.
+- Covers: 3 (Owner), 5.8, 7 (owners CRUD), 8 (indexes on owner phone), Acceptance 3, 4
+
+### INC-05: Pet CRUD with soft delete
+- Status: pending
+- Goal: Manage pets belonging to owners, with unique optional chip number and soft deletion.
+- Depends on: INC-04
+- Scope:
+  - `Pet` entity: name, species enum (`DOG`, `CAT`, `OTHER`), breed, sex enum (`MALE`, `FEMALE`, `UNKNOWN`; recorded in Assumptions below), dateOfBirth (past or present), weight (positive), color, chipNumber (unique, nullable), `@ManyToOne` owner, `deleted` flag. Indexes on `name` and `chipNumber`.
+  - Endpoints: `POST /api/owners/{ownerId}/pets` (ADMIN), `GET /api/pets/{id}` (ADMIN and VET), `GET /api/pets` (paginated, active only, optional `ownerId` filter), `GET /api/owners/{ownerId}/pets`, `PUT /api/pets/{id}` (ADMIN), `DELETE /api/pets/{id}` (ADMIN, soft delete).
+  - Creating a pet for a soft-deleted or non-existent owner returns 404. A duplicate chip number returns 409. A blank name returns 400.
+  - Soft-deleting an owner also hides that owner's pets from listings (pets of a deleted owner are filtered out via the owner's `deleted` flag). The pets themselves are not flagged.
+  - Extra assumption recorded here: the sex values are `MALE`, `FEMALE`, `UNKNOWN`, because TASK.md does not enumerate them.
+- Completion criteria:
+  - Creating a pet with a blank name returns 400, and one with a duplicate chip number returns 409. Two pets with a null chip number are both accepted.
+  - A deleted pet is not in `GET /api/pets` and `GET /api/pets/{id}` returns 404.
+  - The pets of a soft-deleted owner are not returned by the listing.
+  - A VET gets 403 on POST, PUT and DELETE.
+  - A repository test confirms the indexes exist (via JPA metadata or the `INFORMATION_SCHEMA`) for `pet.name` and `pet.chip_number`.
+  - `./mvnw verify` passes.
+- Covers: 3 (Pet), 5.8, 6.1, 7 (pets CRUD), 8 (indexes on pet chip number and pet name), Acceptance 4
+
+### INC-06: Service and Medication price lists CRUD
+- Status: pending
+- Goal: Provide the price-list catalog that line items and prescriptions will reference.
+- Depends on: INC-02
+- Scope:
+  - `ServiceItem` entity (name the class to avoid clashing with Spring `@Service`; table `services`): unique code, name, durationMinutes (at least 1), price (at least 0).
+  - `Medication` entity: unique SKU, name, dosageForm, purchasePrice and salePrice (at least 0).
+  - `/api/services` and `/api/medications`: full CRUD. Reads for ADMIN and VET, writes for ADMIN only. Paginated list with an optional `name` contains filter. A duplicate code or SKU returns 409. Delete of a referenced item returns 409 (Assumption 7; the reference check is wired fully in INC-12, and until then the DB FK handles it).
+  - Price changes via PUT must not affect existing appointments (guaranteed in INC-12 by copying prices).
+- Completion criteria:
+  - An ADMIN can create, read, update, list and delete both catalogs.
+  - A duplicate code or SKU returns 409. A negative price or blank name returns 400.
+  - A VET can read but gets 403 on writes.
+  - `./mvnw verify` passes.
+- Covers: 3 (Service, Medication), 7 (services and medications CRUD), Acceptance 3, 4
+
+### INC-07: Search endpoint
+- Status: pending
+- Goal: Let staff find active owners and pets by owner name, phone, pet name or chip number.
+- Depends on: INC-05
+- Scope:
+  - `GET /api/search?q=...` (ADMIN and VET), plus the optional narrowing parameters `ownerName`, `phone`, `petName`, `chip`. The implementer picks one consistent design. At minimum, each of the four fields is searchable individually and `q` searches all four.
+  - Matching per Assumption 17. The response is grouped: a list of matching pets (with their owner summary) and a list of matching owners (with a pet summary). Soft-deleted owners and pets are excluded, and so are pets of soft-deleted owners.
+  - Repository queries use the existing indexes where possible (JPQL, no native SQL).
+  - Blank `q` with no other parameter returns 400.
+- Completion criteria:
+  - Search by an exact phone returns that owner and their pets.
+  - Search by an exact chip number returns that pet.
+  - Search by a partial, case-insensitive owner name and pet name returns the matches.
+  - A soft-deleted owner and a soft-deleted pet never appear in any search.
+  - No token returns 401, and no query returns 400.
+  - `./mvnw verify` passes.
+- Covers: 6.6, 7 (search endpoint), Acceptance 9 (search part), 11
+
+### INC-08: Audit log infrastructure and read endpoint
+- Status: pending
+- Goal: Provide the reusable audit service that later increments call, and the ADMIN-only endpoint to read it.
+- Depends on: INC-02
+- Scope:
+  - `AuditLog` entity: entityType, entityId, action (enum or string such as `STATUS_CHANGE`, `STATUS_ROLLBACK`, `LINE_ITEM_ADDED`, `LINE_ITEM_REMOVED`, `PAYMENT_REGISTERED`), oldValue, newValue, employee (the acting employee id and username), timestamp (`Instant`). It is append-only, with no update or delete. An index on (entityType, entityId).
+  - `AuditService.record(entityType, entityId, action, oldValue, newValue)` takes the actor from `CurrentUser` and the timestamp from an injectable `Clock`. It joins the caller's transaction (`Propagation.MANDATORY` or `REQUIRED`) so that an audit entry and the change it describes commit or roll back together.
+  - `GET /api/audit-logs` (ADMIN only), paginated, newest first, filters `entityType`, `entityId`, `action`, `employeeId`, `from` and `to`.
+- Completion criteria:
+  - A test calling `AuditService.record` inside a transaction as a given user persists one row with the correct employee and a non-null timestamp.
+  - If the surrounding transaction rolls back, no audit row remains.
+  - An ADMIN can query `GET /api/audit-logs?entityType=APPOINTMENT&entityId=1` and sees only matching rows. A VET gets 403 and no token gets 401.
+  - `./mvnw verify` passes.
+- Covers: 3 (AuditLog), 5.7 (infrastructure), 7 (audit log endpoint), Acceptance 3, 8 (infrastructure)
+
+### INC-09: Appointment entity - create, read, list
+- Status: pending
+- Goal: Introduce the core Appointment aggregate with booking, retrieval and filtered listing, including per-vet access control.
+- Depends on: INC-03, INC-05, INC-08
+- Scope:
+  - `Appointment` entity: dateTime, pet (ManyToOne, includes soft-deleted pets for history), vet (Employee with role VET), responsibleAdmin (Employee), complaint, anamnesis, diagnosis, examinationNotes, status enum (`BOOKED`, `CHECKED_IN`, `IN_PROGRESS`, `ON_HOLD`, `READY`, `PAID`, `CLOSED`, `CANCELLED`), cancellationReason, a `@Version` field, and empty collections for line items, prescriptions and payments (the entities come in INC-12 and INC-13). Placeholder `getTotal()` and `getBalance()` return zero until INC-12.
+  - `POST /api/appointments` (ADMIN): petId, vetId, dateTime, complaint. The status is `BOOKED`, and responsibleAdmin is the current user. Errors: pet missing or soft-deleted (or its owner soft-deleted) returns 409 per Assumption 16, vet missing, inactive or not a VET returns 400 or 404.
+  - `GET /api/appointments/{id}` (ADMIN, or the assigned VET; another VET gets 403 per Assumption 9).
+  - `GET /api/appointments` paginated with filters `from` and `to` (date range), `vetId`, `petId`, `status`. A VET is always restricted to their own appointments.
+  - `PATCH /api/appointments/{id}/clinical-notes` (assigned VET only): anamnesis, diagnosis, examinationNotes. It is allowed only while the status is `CHECKED_IN`, `IN_PROGRESS` or `ON_HOLD`; otherwise 409. (This status check is the one place that the state machine in INC-10 will take over: this endpoint calls the state machine's `isEditable(status)` once it exists. In this increment use a temporary private constant, and INC-10 replaces it.)
+  - The `AppointmentResponse` DTO includes `total` and `balance`.
+- Completion criteria:
+  - An ADMIN creates an appointment and the response shows status `BOOKED`, the pet, the vet, the responsible admin id and total 0 and balance 0.
+  - A VET token on `POST /api/appointments` returns 403.
+  - Vet A gets 403 on vet B's appointment, and 200 on their own. Vet A's list never contains vet B's appointments, even with `vetId=B`, which returns an empty page.
+  - List filters by date range, vet, pet and status each return only matching rows (one test per filter).
+  - Creating an appointment for a soft-deleted pet returns 409. Missing required fields return 400.
+  - `./mvnw verify` passes.
+- Covers: 3 (Appointment), 6.2, 5.10 (read), 7 (appointment create, read, list), Acceptance 3, 10 (read side)
+
+### INC-10: Appointment state machine component with unit tests
+- Status: pending
+- Goal: Implement every transition rule and guard in one dedicated, framework-light component, fully unit tested, before it is wired to HTTP.
+- Depends on: INC-09
+- Scope:
+  - `AppointmentStateMachine` in `appointment.statemachine` (a plain class or Spring `@Component` with no repositories and no web types). Public API: `Transition decide(AppointmentStatus current, AppointmentStatus target, TransitionContext ctx)` that returns the accepted `Transition` (kind: FORWARD, CANCEL or ROLLBACK, plus the edge) or throws `InvalidTransitionException` (409). Also `boolean isEditable(AppointmentStatus)` (CHECKED_IN, IN_PROGRESS, ON_HOLD; used by rule 5 and by the clinical-notes endpoint) and `boolean canAcceptPayments(AppointmentStatus)` (READY, Assumption 11).
+  - `TransitionContext` (immutable record): actor role, actor employee id, assigned vet id, reason, diagnosis text, balance, petActive, ownerActive.
+  - Javadoc or a table in the class documents every edge: from, to, role, guard, rollback rules (Assumption 10). Each edge is declared as data (for example an `EnumMap` of edges or a small `Edge` record) rather than as scattered `if` statements.
+  - Edges and guards exactly as TASK.md section 4:
+    - BOOKED to CHECKED_IN: ADMIN, pet and owner not deleted.
+    - CHECKED_IN to IN_PROGRESS: assigned VET.
+    - IN_PROGRESS to ON_HOLD: assigned VET and a reason.
+    - ON_HOLD to IN_PROGRESS: assigned VET.
+    - IN_PROGRESS to READY: assigned VET and a non-blank diagnosis.
+    - READY to PAID: ADMIN and a balance that compares equal to zero (`compareTo(ZERO) == 0`).
+    - PAID to CLOSED: ADMIN.
+    - BOOKED and CHECKED_IN to CANCELLED: ADMIN and a reason.
+    - The rollbacks of Assumption 10: ADMIN and a reason.
+    - A terminal status has no outgoing edge.
+  - Move the temporary editable-status constant from INC-09 to the state machine.
+- Completion criteria (pure unit tests, no Spring context):
+  - A parameterized test covers all 8 x 8 (current, target) status pairs. Every allowed pair succeeds for the right role in a valid context, and every other pair throws `InvalidTransitionException`.
+  - For each allowed edge there are tests for: the wrong role, a VET who is not the assigned one, and each guard failing (deleted pet, deleted owner, missing or blank reason, blank diagnosis, balance 0.01, balance -0.01 treated as not zero).
+  - Rollback tests: each of the five rollbacks succeeds for an ADMIN with a reason and fails without a reason and for a VET. CLOSED and CANCELLED reject every target, including rollbacks.
+  - Self-transitions (for example BOOKED to BOOKED) are rejected.
+  - Tests for `isEditable` and `canAcceptPayments` for every status.
+  - `./mvnw verify` passes.
+- Covers: 4 (all edges), 5.1, 5.2, 5.5 (status set), 8 (state machine unit tests for every allowed and forbidden transition), Acceptance 5 (logic), 6 (logic)
+
+### INC-11: Transition endpoint, audit and rollback wiring
+- Status: pending
+- Goal: Expose the state machine over HTTP, apply status changes atomically with their audit entries, and enforce 409 behavior.
+- Depends on: INC-10
+- Scope:
+  - `POST /api/appointments/{id}/transitions` with `{ "targetStatus", "reason" }`, roles ADMIN and VET (the state machine decides finer permissions). The VET-access rule for other vets' appointments (403) is checked first.
+  - `AppointmentService.transition(...)`, transactional: it loads the appointment (locking or `@Version`), builds the `TransitionContext` (current balance, pet and owner deleted flags, actor), calls `decide`, updates the status (storing the cancellation reason for CANCELLED), and writes exactly one `AuditService.record` entry per accepted transition. The action is `STATUS_CHANGE` or `STATUS_ROLLBACK`, with old and new status and the reason included.
+  - A rejected transition returns 409 and the status is unchanged. No audit row is written for a rejected transition.
+  - An optimistic-lock conflict returns 409.
+  - The response is the updated `AppointmentResponse`.
+- Completion criteria (integration tests, MockMvc):
+  - The full happy path BOOKED, CHECKED_IN, IN_PROGRESS, ON_HOLD, IN_PROGRESS, READY (diagnosis set), PAID, CLOSED succeeds with the right role at each step, and each step creates exactly one audit row (7 rows in total for 7 transitions plus none for the initial creation; the test asserts the exact count and the employee id on each).
+  - CANCELLED from BOOKED and from CHECKED_IN succeeds with a reason, and returns 409 without one. The reason is stored in `cancellationReason`.
+  - A VET attempting BOOKED to CHECKED_IN, an ADMIN attempting CHECKED_IN to IN_PROGRESS, and the wrong vet attempting IN_PROGRESS all return 409 or 403 as designed. A different VET on the appointment returns 403. In every case the status is unchanged and no audit row is added.
+  - IN_PROGRESS to READY with an empty diagnosis returns 409. BOOKED to CHECKED_IN with a soft-deleted pet returns 409.
+  - READY to PAID with a non-zero balance returns 409. This is covered fully in INC-13 once line items exist, and here it is covered with a test that stubs or sets up a non-zero state directly in the database.
+  - ADMIN rollback READY to IN_PROGRESS with a reason returns 200 and writes one audit entry with action `STATUS_ROLLBACK`. Without a reason it returns 409. A VET attempting a rollback returns 409 or 403, and a rollback from CLOSED or CANCELLED returns 409.
+  - `./mvnw verify` passes.
+- Covers: 4, 5.1, 5.2, 5.7 (status changes), 6.2, 6.3, 6.5, 7 (transition endpoint), Acceptance 5, 6 (partially, completed in INC-13), 8 (status part)
+
+### INC-12: Line items, prescriptions, total and balance
+- Status: pending
+- Goal: Let the assigned VET record services, medications and prescriptions, and keep total and balance consistent with an audit trail.
+- Depends on: INC-06, INC-11
+- Scope:
+  - `LineItem` entity: appointment, a service or a medication (exactly one, enforced in the service layer and with a DB check where portable), quantity (at least 1), unitPrice (copied from the price list at add time), performer (Employee).
+  - `Prescription` entity: appointment, medication, dosage, frequency, courseDays (at least 1).
+  - Endpoints (assigned VET only; ADMIN gets 403):
+    - `POST /api/appointments/{id}/line-items`
+    - `DELETE /api/appointments/{id}/line-items/{itemId}`
+    - `POST /api/appointments/{id}/prescriptions`
+    - `DELETE /api/appointments/{id}/prescriptions/{prescriptionId}`
+    - Reads: line items and prescriptions are included in `AppointmentResponse`.
+  - Add or remove is allowed only when `AppointmentStateMachine.isEditable(status)` is true (Rule 5); otherwise 409. A line item or prescription ID that does not belong to the given appointment returns 404.
+  - `total = sum(quantity * unitPrice)` and `balance = total - sum(payments)` are computed (not stored as free-form fields, or stored and recalculated in the same transaction). They replace the placeholders from INC-09.
+  - Each line-item add and remove writes exactly one audit entry (`LINE_ITEM_ADDED` or `LINE_ITEM_REMOVED`) with the old and new total. Prescriptions write no audit entry (Assumption 13).
+  - The service and medication delete guard of INC-06 now checks for references and returns 409.
+- Completion criteria:
+  - Adding a service line item (price 50.00, quantity 2) and a medication (sale price 10.00, quantity 3) gives total 130.00 and balance 130.00 in the response and on a fresh GET.
+  - The unit price is copied: after the service price is changed to 80.00 by an ADMIN, the existing item still shows 50.00 and the total is unchanged. A new item uses 80.00.
+  - Removing an item recalculates the total, and each add and remove creates exactly one audit row whose old and new values match the totals.
+  - Adding in status BOOKED, READY, PAID, CLOSED or CANCELLED returns 409 for line items and prescriptions, with no audit row. In CHECKED_IN, IN_PROGRESS and ON_HOLD it succeeds.
+  - A line item with both or neither of `serviceId` and `medicationId` returns 400. A quantity of 0 returns 400.
+  - Another VET and the ADMIN get 403.
+  - Deleting a service that is used by a line item returns 409.
+  - A prescription is created and removed, and appears in the appointment response.
+  - `./mvnw verify` passes.
+- Covers: 3 (LineItem, Prescription), 5.3, 5.5, 5.6, 5.7 (total changes), 5.10, 6.3, 7 (line items and prescriptions), Acceptance 7, 8 (line item part), 10 (modify side)
+
+### INC-13: Payments and the PAID guard
+- Status: pending
+- Goal: Register payments against the balance and enforce the zero-balance rule end to end.
+- Depends on: INC-12
+- Scope:
+  - `Payment` entity: appointment, amount (positive, scale 2), date (the `LocalDate` of registration from the injectable `Clock`).
+  - `POST /api/appointments/{id}/payments` (ADMIN only) with `{ "amount" }`. Allowed only when `AppointmentStateMachine.canAcceptPayments(status)` (READY, Assumption 11), otherwise 409. The amount must be greater than 0 (400) and at most the current balance (409). The payment and its audit entry (`PAYMENT_REGISTERED`, old and new balance) are written in one transaction.
+  - `GET /api/appointments/{id}/payments` (ADMIN, or the assigned VET). Payments are also embedded in `AppointmentResponse`.
+  - The balance now includes payments. The state machine guard READY to PAID reads the real balance.
+  - Concurrency safety: the payment registration uses the appointment `@Version` or a pessimistic lock so that two concurrent payments cannot together exceed the balance.
+- Completion criteria:
+  - Total 130.00: a payment of 100.00 gives balance 30.00. Then a payment of 30.01 returns 409, and 30.00 gives balance 0.00. Each payment creates exactly one audit row with the acting employee.
+  - An amount of 0 or a negative amount returns 400. A payment in IN_PROGRESS or PAID returns 409.
+  - READY to PAID with balance 30.00 returns 409 and the status stays READY. After paying in full, READY to PAID returns 200, and PAID to CLOSED returns 200.
+  - A VET gets 403 on `POST` payments.
+  - A test for the invariant: after a mixed sequence of line-item adds, removes and payments, the `total` and `balance` in the response equal values computed independently from the line-item and payment rows.
+  - An ADMIN rollback PAID to READY keeps the payments, and the balance stays 0.
+  - `./mvnw verify` passes.
+- Covers: 3 (Payment), 5.3, 5.4, 5.7 (payments), 6.4, 7 (payments), Acceptance 6, 7, 8 (payment part)
+
+### INC-14: Owner soft-delete guard and pet history
+- Status: pending
+- Goal: Enforce rule 9 and make sure that history survives soft deletion, via the pet history endpoint.
+- Depends on: INC-13
+- Scope:
+  - `OwnerService.softDelete` rejects with 409 when any pet of the owner has an appointment whose status is not `CLOSED` or `CANCELLED` (repository `exists` query). The same guard is not required for pet deletion (not listed in TASK.md; recorded as a gap, see Traceability notes), but pet soft delete must not break existing appointments.
+  - `GET /api/pets/{petId}/history` (ADMIN, VET): all appointments of the pet, newest first, with diagnosis, anamnesis, line items and prescriptions, paginated. It works for soft-deleted pets and for pets of soft-deleted owners (returns the history; a non-existent pet returns 404). A VET sees only their own appointments (Assumption 9).
+  - Confirm that `GET /api/appointments` and `GET /api/appointments/{id}` still return appointments whose pet or owner is soft-deleted, with the pet and owner summaries populated.
+- Completion criteria:
+  - Soft-deleting an owner whose pet has a BOOKED, CHECKED_IN, IN_PROGRESS, ON_HOLD, READY or PAID appointment returns 409 and the owner stays active (one assertion per status, parameterized).
+  - Soft-deleting an owner whose pets have only CLOSED or CANCELLED appointments (or none) returns 204.
+  - After that, the owner and pets are absent from `GET /api/owners`, `GET /api/pets` and `GET /api/search`, but `GET /api/pets/{id}/history` still returns the past appointments with diagnoses and prescriptions, and `GET /api/appointments/{id}` returns 200.
+  - A soft-deleted pet (deleted directly) still shows in the history and in the appointment list.
+  - A VET sees in the history only their own appointments of the pet.
+  - `./mvnw verify` passes.
+- Covers: 5.8, 5.9, 6.6, 7 (pet history), Acceptance 9, 10 (history)
+
+### INC-15: End-to-end flows, authorization sweep and hardening
+- Status: pending
+- Goal: Prove that the whole system satisfies the acceptance criteria together, close remaining gaps and leave the build green.
+- Depends on: INC-14
+- Scope:
+  - An end-to-end test per main flow in TASK.md section 6: register a client, book a visit, run a visit (including ON_HOLD), discharge and pay, cancel, and look up history. Real HTTP calls via MockMvc with JWT tokens obtained through `/api/auth/login`.
+  - An authorization sweep test: for each business endpoint, no token gives 401, and an endpoint that is ADMIN-only returns 403 for a VET (a table-driven test over the endpoint list).
+  - A VET isolation sweep: every appointment-scoped endpoint (read, notes, transitions, line items, prescriptions, payments, history) returns 403 or a filtered result for a VET who is not assigned.
+  - An audit consistency test: after the full flow, the number of audit rows equals the number of status changes plus line-item adds and removes plus payments, each with a non-null employee and timestamp, and the audit endpoint (ADMIN) returns them filtered by `entityType` and `entityId`.
+  - Cleanup: remove the test-only controllers from INC-01 and INC-02 if they are no longer needed, check that no endpoint leaks `passwordHash`, make sure error responses never expose stack traces, and verify the H2 console is not exposed to unauthenticated users (disabled by default or secured).
+  - A short `README.md` section on running the app, default credentials and the main endpoints is optional, and only if requested (not required by TASK.md).
+- Completion criteria:
+  - All flow tests and sweeps pass.
+  - `./mvnw verify` passes on a clean checkout (`./mvnw clean verify`).
+  - Starting the app (`./mvnw spring-boot:run`) and calling `GET /actuator/health` returns `UP`, and a login with the seeded ADMIN returns a token.
+- Covers: 6 (all flows), Acceptance 1 to 11 (final verification)
+
+---
+
+## Traceability
+
+| # | Acceptance criterion | Increment(s) |
+|---|---|---|
+| 1 | `./mvnw verify` builds and all tests pass | INC-01 through INC-15 (every increment ends green; final check in INC-15) |
+| 2 | Application starts and `/actuator/health` returns `UP` | INC-01, INC-02 (stays public), INC-15 |
+| 3 | Unauthenticated requests return 401; a VET on ADMIN-only endpoints gets 403 | INC-02, INC-03, INC-04, INC-05, INC-06, INC-08, INC-09, INC-13, INC-15 (sweep) |
+| 4 | Invalid owner or pet data (blank name, duplicate phone or chip) returns 400 or 409 with a clear message | INC-01 (error format), INC-04, INC-05; also INC-03 and INC-06 for employees, services and medications |
+| 5 | Allowed transitions succeed for the right role; every other transition returns 409 and leaves the status unchanged | INC-10 (rules and unit tests), INC-11 (HTTP behavior), INC-15 |
+| 6 | Moving to `PAID` with a non-zero balance returns 409 | INC-10 (guard), INC-11 (wiring), INC-13 (real balance) |
+| 7 | Total and balance always consistent with line items and payments | INC-12, INC-13 (invariant test) |
+| 8 | Each status change and each total change creates exactly one audit entry with employee and timestamp | INC-08 (infrastructure), INC-11 (status), INC-12 (line items), INC-13 (payments), INC-15 (consistency test) |
+| 9 | A soft-deleted owner or pet is not in listings or search, but past appointments remain in pet history and appointment endpoints | INC-04, INC-05, INC-07, INC-14 |
+| 10 | A VET cannot read or modify another vet's appointment | INC-09 (read), INC-11 (transitions), INC-12 (modify), INC-14 (history), INC-15 (sweep) |
+| 11 | Search by phone, chip number, owner name or pet name returns the matching active records | INC-07 |
+
+### Business rules and requirement mapping
+
+| Requirement | Increment(s) |
+|---|---|
+| 5.1 One state machine component | INC-10, INC-11 |
+| 5.2 Unlisted transitions rejected | INC-10, INC-11 |
+| 5.3 Total and balance formulas | INC-12, INC-13 |
+| 5.4 Payment positive and not above balance | INC-13 |
+| 5.5 Line items and prescriptions only in CHECKED_IN, IN_PROGRESS, ON_HOLD | INC-10, INC-12 |
+| 5.6 Unit price copied at add time | INC-12 |
+| 5.7 Audit for status changes and total changes | INC-08, INC-11, INC-12, INC-13 |
+| 5.8 Soft delete of owners and pets | INC-04, INC-05, INC-14 |
+| 5.9 No owner soft delete with open appointments | INC-14 |
+| 5.10 VET only sees and modifies own appointments | INC-09, INC-11, INC-12, INC-14, INC-15 |
+| Section 7 CRUD for owners, pets, employees, services, medications | INC-03, INC-04, INC-05, INC-06 |
+| Section 7 appointment endpoints (create, read, list and filters, line items, prescriptions, payments, transitions) | INC-09, INC-11, INC-12, INC-13 |
+| Section 7 search, pet history, audit log, authentication | INC-07, INC-14, INC-08, INC-02 |
+| Section 8 indexes (owner phone, pet chip, pet name) | INC-04, INC-05 |
+| Section 8 state machine unit tests for every allowed and forbidden transition | INC-10 |
+| Section 8 H2, portable schema, JWT, error format | INC-01, INC-02 |
+
+### Gaps and notes
+
+- Every acceptance criterion and business rule maps to at least one increment. No requirement is left unmapped.
+- TASK.md is silent on the following points. They are decided in Assumptions and not added as features:
+  - Whether pet soft delete is blocked by open appointments. Only owner deletion is guarded (rule 9).
+  - The enumerated values of pet sex.
+  - Who may register payments and in which status.
+  - The exact definition of rollback targets.
+  - Whether VET sees other vets' history for a pet.
+  - Employee deletion semantics.
