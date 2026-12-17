@@ -35,3 +35,39 @@ One entry per increment, appended by the implementation agent after each run.
   - The test controller is mapped under `/test-errors/**` and is picked up by component scanning in every `@SpringBootTest`. INC-02 must make sure these test paths are not blocked by security in the tests that use them (or the controller is adjusted).
   - The catch-all `Exception` handler would also catch Spring Security `AccessDeniedException` thrown from method security. INC-02 should add explicit handling (403/401) when it introduces `@PreAuthorize`.
 - Blockers: none
+
+## INC-02: Security, JWT authentication and Employee entity
+- Result: completed
+- Files changed:
+  - pom.xml (added `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-security-test` in test scope)
+  - src/main/resources/application.properties (app.jwt.*, app.bootstrap.admin.*)
+  - src/main/java/com/tomas/vetclinic/common/ClockConfig.java
+  - src/main/java/com/tomas/vetclinic/common/GlobalExceptionHandler.java (401 and 403 handlers)
+  - src/main/java/com/tomas/vetclinic/employee/Employee.java, EmployeeRole.java, EmployeeRepository.java
+  - src/main/java/com/tomas/vetclinic/security/: SecurityConfig, JwtProperties, JwtService, SecurityErrorWriter, JsonAuthenticationEntryPoint, JsonAccessDeniedHandler, CurrentUser, AuthController, AuthService, LoginRequest, LoginResponse, AdminBootstrap
+  - src/test/resources/application-test.properties
+  - src/test/java/com/tomas/vetclinic/support/IntegrationTest.java, TestUsers.java
+  - src/test/java/com/tomas/vetclinic/security/SecurityTestController.java (throwaway, to be removed in INC-15), SecurityIntegrationTest.java, AdminBootstrapIntegrationTest.java
+  - src/test/java/com/tomas/vetclinic/common/ErrorHandlingIntegrationTest.java (now authenticates with an ADMIN token, because `/test-errors/**` is protected)
+  - context/PLAN.md (INC-02 status only)
+- Tests run: `./mvnw test -Dtest=SecurityIntegrationTest,AdminBootstrapIntegrationTest,ErrorHandlingIntegrationTest`: 33 tests, 0 failures. `./mvnw verify`: 34 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Login with valid credentials returns 200 and a token (evidence: SecurityIntegrationTest.loginReturns200WithTokenForValidCredentials, tokenFromLoginGrantsAccessToProtectedEndpoint)
+  - [x] Wrong password returns 401 (evidence: loginReturns401ForWrongPassword; also loginReturns401ForUnknownUsername)
+  - [x] Inactive employee returns 401 (evidence: loginReturns401ForInactiveEmployee)
+  - [x] No token on a protected path returns 401 with the JSON error body (evidence: returns401WithJsonBodyWhenNoTokenIsSent, returns401WithJsonBodyForUnknownPathWithoutToken)
+  - [x] VET token on the ADMIN-only endpoint returns 403 with the JSON body, ADMIN gets 200 (evidence: returns403WithJsonBodyWhenVetCallsAdminOnlyEndpoint, returns200WhenAdminCallsAdminOnlyEndpoint)
+  - [x] Expired or tampered token returns 401 (evidence: returns401ForExpiredToken, returns401ForTokenWithTamperedPayload, returns401ForTokenSignedWithAnotherKey, returns401ForGarbageToken)
+  - [x] /actuator/health reachable without a token (evidence: SecurityIntegrationTest.healthEndpointIsReachableWithoutToken, ErrorHandlingIntegrationTest.healthEndpointReturnsUp)
+  - [x] Stored password hash is BCrypt, not the plain password (evidence: storesPasswordAsBcryptHashNotPlainText, AdminBootstrapIntegrationTest.createsDefaultAdminWithHashedPasswordAtStartup)
+  - [x] Default ADMIN seeding only when no employee exists (evidence: AdminBootstrapIntegrationTest.createsDefaultAdminWithHashedPasswordAtStartup, doesNotCreateAnotherEmployeeWhenOneAlreadyExists, seededAdminCanLogIn)
+  - [x] ./mvnw verify passes (evidence: 34 tests, 0 failures)
+- Decisions:
+  - JWT library (Assumption 2): the Spring Security oauth2 resource server starter with Nimbus (`spring-boot-starter-oauth2-resource-server`, resolves cleanly with Boot 4.2.0 / Security 7.2.0). Tokens are HS256, built with `NimbusJwtEncoder` and decoded by `NimbusJwtDecoder`. `jjwt` was not needed.
+  - Token claims: `sub` = username, `employeeId` (number), `role` (`ADMIN` or `VET`); the converter maps `role` to `ROLE_ADMIN` or `ROLE_VET`. `CurrentUser` reads these claims from the `Jwt` principal (no database call per request). A token of an employee deactivated after issuing stays valid until it expires (the login is what is blocked).
+  - Timestamp validation uses zero clock skew (default would be 60 s) and the injectable `Clock` bean (new `common/ClockConfig`).
+  - Login failures throw Spring's `BadCredentialsException`, which `GlobalExceptionHandler` maps to 401 (message "Invalid username or password" for both unknown user, wrong password and inactive employee, so the cause is not revealed). Handlers for `AuthenticationException` (401) and `AccessDeniedException` (403) were added so method-security denials do not fall into the 500 catch-all. Filter-level 401 and 403 are written by `JsonAuthenticationEntryPoint` and `JsonAccessDeniedHandler` through `SecurityErrorWriter` (Jackson 3 `ObjectMapper`).
+  - Default ADMIN seeding is an `ApplicationRunner` guarded by `app.bootstrap.admin.enabled` (true in main, false in the `test` profile). Dev defaults: `admin` / `admin123`, overridable through `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`. The JWT secret has a dev-only default overridable through `APP_JWT_SECRET` (at least 32 characters, validated at startup).
+  - Test support: `@IntegrationTest` (SpringBootTest, MockMvc, profile `test`) and the `TestUsers` component (creates employees with random usernames, returns `Bearer` header values, and can produce an expired token). Later increments should use these instead of hard-coded JWTs. `application-test.properties` sets the test secret and disables the bootstrap. `AdminBootstrapIntegrationTest` uses its own named H2 database so it starts empty.
+  - `Employee.role` is stored as a string enum in table `employees`; `username` is unique (column length 50). `EmployeeRepository` has `findByUsername`. Specialization rules and CRUD come in INC-03.
+- Blockers: none

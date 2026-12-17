@@ -64,7 +64,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 8 (error format), Acceptance 1, 2
 
 ### INC-02: Security, JWT authentication and Employee entity
-- Status: pending
+- Status: completed
 - Goal: Make the API stateless-secured, with a login endpoint issuing JWTs and role-based authorization, so all later endpoints are protected from the start.
 - Depends on: INC-01
 - Scope:

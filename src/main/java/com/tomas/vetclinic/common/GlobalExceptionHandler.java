@@ -9,10 +9,14 @@ import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -81,6 +85,19 @@ public class GlobalExceptionHandler {
 		return build(HttpStatus.CONFLICT, "The request violates a data integrity constraint", request, List.of());
 	}
 
+	@ExceptionHandler(AuthenticationException.class)
+	ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
+		HttpHeaders headers = new HttpHeaders();
+		headers.set(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+		return build(HttpStatus.UNAUTHORIZED, ex instanceof BadCredentialsException ? ex.getMessage()
+				: "Authentication is required", request, List.of(), headers);
+	}
+
+	@ExceptionHandler(AccessDeniedException.class)
+	ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+		return build(HttpStatus.FORBIDDEN, "Access is denied", request, List.of());
+	}
+
 	@ExceptionHandler(Exception.class)
 	ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
 		if (ex instanceof org.springframework.web.ErrorResponse springError
@@ -93,9 +110,14 @@ public class GlobalExceptionHandler {
 
 	private ResponseEntity<ErrorResponse> build(HttpStatusCode statusCode, String message,
 			HttpServletRequest request, List<ErrorResponse.FieldDetail> details) {
+		return build(statusCode, message, request, details, new HttpHeaders());
+	}
+
+	private ResponseEntity<ErrorResponse> build(HttpStatusCode statusCode, String message,
+			HttpServletRequest request, List<ErrorResponse.FieldDetail> details, HttpHeaders headers) {
 		HttpStatus status = HttpStatus.valueOf(statusCode.value());
 		ErrorResponse body = new ErrorResponse(Instant.now(), status.value(), status.getReasonPhrase(), message,
 				request.getRequestURI(), details);
-		return ResponseEntity.status(status).body(body);
+		return ResponseEntity.status(status).headers(headers).body(body);
 	}
 }

@@ -10,24 +10,37 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.tomas.vetclinic.support.IntegrationTest;
+import com.tomas.vetclinic.support.TestUsers;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+@IntegrationTest
 class ErrorHandlingIntegrationTest {
 
 	@Autowired
 	private MockMvc mockMvc;
 
+	@Autowired
+	private TestUsers testUsers;
+
+	private String adminBearer;
+
+	@BeforeEach
+	void createAdminToken() {
+		adminBearer = testUsers.adminBearer();
+	}
+
 	@Test
 	void returns400WithFieldDetailsForInvalidBody() throws Exception {
-		ResultActions result = mockMvc.perform(post("/test-errors/validation")
+		ResultActions result = mockMvc.perform(authenticated(post("/test-errors/validation"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\":\"  \"}"));
 
@@ -40,7 +53,7 @@ class ErrorHandlingIntegrationTest {
 
 	@Test
 	void returns400ForMalformedJsonBody() throws Exception {
-		ResultActions result = mockMvc.perform(post("/test-errors/validation")
+		ResultActions result = mockMvc.perform(authenticated(post("/test-errors/validation"))
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\": "));
 
@@ -51,15 +64,15 @@ class ErrorHandlingIntegrationTest {
 
 	@Test
 	void returns400ForConstraintViolation() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/constraint-violation")), 400, "Bad Request",
-				"/test-errors/constraint-violation")
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/constraint-violation"))), 400,
+				"Bad Request", "/test-errors/constraint-violation")
 				.andExpect(jsonPath("$.message").value("Validation failed"));
 	}
 
 	@Test
 	void returns400WithFieldDetailsForInvalidRequestParameter() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/param-validation").param("size", "0")), 400,
-				"Bad Request", "/test-errors/param-validation")
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/param-validation")).param("size", "0")),
+				400, "Bad Request", "/test-errors/param-validation")
 				.andExpect(jsonPath("$.details", hasSize(1)))
 				.andExpect(jsonPath("$.details[0].field").value("size"))
 				.andExpect(jsonPath("$.details[0].message").value("must be at least 1"));
@@ -67,7 +80,7 @@ class ErrorHandlingIntegrationTest {
 
 	@Test
 	void returns400ForPathVariableTypeMismatch() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/type-mismatch/abc")), 400, "Bad Request",
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/type-mismatch/abc"))), 400, "Bad Request",
 				"/test-errors/type-mismatch/abc")
 				.andExpect(jsonPath("$.details", hasSize(1)))
 				.andExpect(jsonPath("$.details[0].field").value("id"));
@@ -75,41 +88,43 @@ class ErrorHandlingIntegrationTest {
 
 	@Test
 	void returns404ForNotFoundException() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/not-found")), 404, "Not Found", "/test-errors/not-found")
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/not-found"))), 404, "Not Found",
+				"/test-errors/not-found")
 				.andExpect(jsonPath("$.message").value("Thing 7 not found"))
 				.andExpect(jsonPath("$.details", hasSize(0)));
 	}
 
 	@Test
 	void returns404ForUnknownPath() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/does-not-exist")), 404, "Not Found",
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/does-not-exist"))), 404, "Not Found",
 				"/test-errors/does-not-exist");
 	}
 
 	@Test
 	void returns409ForConflictException() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/conflict")), 409, "Conflict", "/test-errors/conflict")
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/conflict"))), 409, "Conflict",
+				"/test-errors/conflict")
 				.andExpect(jsonPath("$.message").value("Thing already exists"));
 	}
 
 	@Test
 	void returns409ForBusinessRuleException() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/business-rule")), 409, "Conflict",
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/business-rule"))), 409, "Conflict",
 				"/test-errors/business-rule")
 				.andExpect(jsonPath("$.message").value("Rule violated"));
 	}
 
 	@Test
 	void returns409ForDataIntegrityViolationWithoutLeakingSqlDetails() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/data-integrity")), 409, "Conflict",
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/data-integrity"))), 409, "Conflict",
 				"/test-errors/data-integrity")
 				.andExpect(content().string(not(containsString("UK_SECRET_NAME"))));
 	}
 
 	@Test
 	void returns500WithoutStackTraceForUnexpectedException() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-errors/unexpected")), 500, "Internal Server Error",
-				"/test-errors/unexpected")
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/unexpected"))), 500,
+				"Internal Server Error", "/test-errors/unexpected")
 				.andExpect(jsonPath("$.message").value("Unexpected error"))
 				.andExpect(content().string(not(containsString("internal secret detail"))))
 				.andExpect(content().string(not(containsString("IllegalStateException"))))
@@ -121,6 +136,10 @@ class ErrorHandlingIntegrationTest {
 		mockMvc.perform(get("/actuator/health"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("UP"));
+	}
+
+	private MockHttpServletRequestBuilder authenticated(MockHttpServletRequestBuilder request) {
+		return request.header(HttpHeaders.AUTHORIZATION, adminBearer);
 	}
 
 	private ResultActions assertErrorShape(ResultActions result, int status, String error, String path)
