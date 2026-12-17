@@ -72,4 +72,15 @@ public class Employee extends BaseEntity {
 	public void setActive(boolean active) {
 		this.active = active;
 	}
+
+	public void updateProfile(String fullName, EmployeeRole role, String specialization, String username) {
+		this.fullName = fullName;
+		this.role = role;
+		this.specialization = specialization;
+		this.username = username;
+	}
+
+	public void changePasswordHash(String passwordHash) {
+		this.passwordHash = passwordHash;
+	}
 }

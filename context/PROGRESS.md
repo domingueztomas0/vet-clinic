@@ -71,3 +71,27 @@ One entry per increment, appended by the implementation agent after each run.
   - Test support: `@IntegrationTest` (SpringBootTest, MockMvc, profile `test`) and the `TestUsers` component (creates employees with random usernames, returns `Bearer` header values, and can produce an expired token). Later increments should use these instead of hard-coded JWTs. `application-test.properties` sets the test secret and disables the bootstrap. `AdminBootstrapIntegrationTest` uses its own named H2 database so it starts empty.
   - `Employee.role` is stored as a string enum in table `employees`; `username` is unique (column length 50). `EmployeeRepository` has `findByUsername`. Specialization rules and CRUD come in INC-03.
 - Blockers: none
+
+## INC-03: Employee CRUD
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/employee/Employee.java (added `updateProfile`, `changePasswordHash`)
+  - src/main/java/com/tomas/vetclinic/employee/EmployeeRepository.java (`existsByUsername`, `existsByUsernameAndIdNot`, JPQL `search` by role and active)
+  - src/main/java/com/tomas/vetclinic/employee/CreateEmployeeRequest.java, EmployeeRequest.java (update), EmployeeResponse.java, EmployeeService.java, EmployeeController.java
+  - src/test/java/com/tomas/vetclinic/employee/EmployeeControllerIntegrationTest.java
+  - context/PLAN.md (INC-03 status only)
+- Tests run: `./mvnw test -Dtest=EmployeeControllerIntegrationTest`: 17 tests, 0 failures. `./mvnw verify`: 51 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN creates a VET and the VET can log in (evidence: adminCreatesVetAndNewVetCanLogIn)
+  - [x] Blank fullName gives 400 with a details entry for the field (evidence: returns400WithFieldDetailForBlankFullName); duplicate username gives 409 (returns409ForDuplicateUsername, returns409WhenUpdatingToUsernameOfAnotherEmployee)
+  - [x] VET token gets 403 and no token gets 401 on all endpoints (evidence: vetTokenGets403OnEveryEmployeeEndpoint, returns401OnEveryEmployeeEndpointWithoutToken)
+  - [x] After DELETE, active=false, login 401, GET still returns the record (evidence: deleteDeactivatesEmployeeBlocksLoginAndKeepsRecordReadable)
+  - [x] No passwordHash or password in responses (evidence: responsesNeverContainPasswordOrHash)
+  - [x] ADMIN cannot deactivate themself, 409 (evidence: returns409WhenAdminDeactivatesThemself)
+  - [x] Validation of username length, password length, role, specialization only for VET; optional re-hashed password on update (evidence: returns400ForShortUsernameShortPasswordAndMissingRole, returns400WhenSpecializationIsGivenForAdmin, updateRehashesPasswordWhenGiven, updateChangesFieldsAndKeepsPasswordWhenNoneGiven)
+  - [x] ./mvnw verify passes (evidence: 51 tests, 0 failures)
+- Decisions:
+  - Separate request records: `CreateEmployeeRequest` (password required) and `EmployeeRequest` (used for PUT, password optional). The "specialization only for VET" rule is an `@AssertTrue` on both, so the 400 detail field is `specializationAllowedForRole`. A blank specialization is stored as null.
+  - Passwords are limited to 8..72 characters (72 is the BCrypt byte limit). DELETE returns 204 and is idempotent for an already inactive employee. PUT cannot change `active` (no reactivation endpoint, not in scope). Authorization is a class-level `@PreAuthorize("hasRole('ADMIN')")`.
+  - The list returns Spring Data's `Page` as is; Spring Data logs a warning that the `PageImpl` JSON shape is not guaranteed stable. Switching globally to `PageSerializationMode.VIA_DTO` could be decided in a later increment.
+- Blockers: none
