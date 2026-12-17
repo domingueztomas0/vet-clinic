@@ -47,3 +47,4 @@ An increment id such as `INC-03`.
 - Do not create git commits.
 - If you are blocked (missing dependency, ambiguous requirement, failing tests after 3 attempts), record it in PROGRESS.md with `Result: blocked`, leave the status as pending, stop and report the blocker.
 - Finish with a short report: result, files changed, test summary, and any decisions or blockers.
+- Create and modify files with the Write and Edit tools, not with shell commands such as cat or sed, so each change can be reviewed as a diff.
