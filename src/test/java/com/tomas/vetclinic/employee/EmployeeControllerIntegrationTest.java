@@ -234,7 +234,7 @@ class EmployeeControllerIntegrationTest {
 		mockMvc.perform(get("/api/employees?size=1&page=0").header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content", hasSize(1)))
-				.andExpect(jsonPath("$.totalElements").isNumber());
+				.andExpect(jsonPath("$.page.totalElements").isNumber());
 	}
 
 	@Test

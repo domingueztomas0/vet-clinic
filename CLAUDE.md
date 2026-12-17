@@ -7,6 +7,7 @@ Backend REST API for a veterinary clinic. Requirements live in `TASK.md` (source
 - Full build and all tests: `./mvnw verify` (PowerShell: `.\mvnw.cmd verify`)
 - Run one test class: `./mvnw test -Dtest=ClassName`
 - Run one test method: `./mvnw test -Dtest=ClassName#methodName`
+- Always run tests as `./mvnw test -Dtest=...` (no `-q` flag before `test`)
 - Start the app: `./mvnw spring-boot:run`, then `GET http://localhost:8080/actuator/health`
 
 ## Stack
