@@ -2,6 +2,7 @@ package com.tomas.vetclinic.catalog;
 
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.QuerySupport;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -34,7 +35,7 @@ public class ServiceItemService {
 
 	@Transactional(readOnly = true)
 	public Page<ServiceItemResponse> list(String name, Pageable pageable) {
-		return repository.searchByName(CatalogSupport.containsPattern(name), pageable)
+		return repository.searchByName(QuerySupport.containsPattern(name), pageable)
 				.map(ServiceItemResponse::from);
 	}
 

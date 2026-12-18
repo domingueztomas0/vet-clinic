@@ -1,17 +1,17 @@
-package com.tomas.vetclinic.catalog;
+package com.tomas.vetclinic.common;
 
 /**
- * Helpers shared by the price-list services.
+ * Helpers for building query parameters shared across features.
  */
-final class CatalogSupport {
+public final class QuerySupport {
 
-	private CatalogSupport() {
+	private QuerySupport() {
 	}
 
 	/**
 	 * Builds a lower-case "contains" LIKE pattern, escaping the LIKE wildcards of the user input.
 	 */
-	static String containsPattern(String name) {
+	public static String containsPattern(String name) {
 		if (name == null || name.isBlank()) {
 			return "%";
 		}

@@ -159,3 +159,28 @@ One entry per increment, appended by the implementation agent after each run.
   - Duplicate code or SKU is checked in the service for a clear 409 message (values trimmed); the DB unique constraint is the safety net. Delete is a hard delete with an immediate flush so a future FK violation surfaces as 409 through the existing `DataIntegrityViolationException` handler. The referenced-item delete 409 cannot be tested yet, because no entity references the catalogs until INC-12; INC-12 must add that test (and may add an explicit reference check).
   - The medication `dosageForm` is optional; blank is stored as null.
 - Blockers: none
+
+## INC-07: Search endpoint
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/search/: SearchController, SearchService, SearchResponse
+  - src/main/java/com/tomas/vetclinic/common/BadRequestException.java (new, 400)
+  - src/main/java/com/tomas/vetclinic/owner/OwnerRepository.java (JPQL `search`)
+  - src/main/java/com/tomas/vetclinic/pet/PetRepository.java (JPQL `search`, `findActiveByOwnerIds`)
+  - src/main/java/com/tomas/vetclinic/catalog/CatalogSupport.java (class and `containsPattern` made public for reuse)
+  - src/test/java/com/tomas/vetclinic/search/SearchControllerIntegrationTest.java
+  - context/PLAN.md (INC-07 status only)
+- Tests run: `./mvnw test -Dtest=SearchControllerIntegrationTest`: 9 tests, 0 failures. `./mvnw verify`: 103 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Exact phone returns the owner and their pets (evidence: searchByExactPhoneReturnsOwnerAndTheirPets)
+  - [x] Exact chip returns that pet (evidence: searchByExactChipReturnsThatPet)
+  - [x] Partial, case-insensitive owner name and pet name (evidence: searchByPartialCaseInsensitiveOwnerNameAndPetName)
+  - [x] Soft-deleted owner and pet never appear (evidence: softDeletedOwnerAndPetNeverAppear)
+  - [x] No token 401, no query 400 (evidence: returns401WithoutToken, returns400WhenNoQueryIsGiven); VET allowed (vetCanSearch)
+  - [x] ./mvnw verify passes (evidence: 103 tests, 0 failures)
+- Decisions:
+  - Design: `GET /api/search` with `q` (OR across owner name, phone, pet name, exact chip) and optional `ownerName`, `phone`, `petName`, `chip` that narrow the result (AND). Blank values count as absent; all absent gives 400 via the new `BadRequestException`.
+  - Response `{pets: [{id,name,species,breed,chipNumber,owner:{id,fullName,phone}}], owners: [{id,fullName,phone,email,pets:[{id,name,species,chipNumber}]}]}`. Owners list matches owner-level criteria (and, when `petName` or `chip` is given, requires an active pet matching it); the pets list also includes pets matched through owner name or phone, so a phone search returns the owner and their pets. Owner pet summaries contain only active pets.
+  - Each list is capped at 50 results, ordered by name (no pagination, not required by PLAN.md). LIKE wildcards in input are escaped and treated literally. Chip match is exact and case-sensitive so the chip index stays usable.
+  - Unused criteria are passed as `%` or empty-string sentinels rather than null parameters, to avoid untyped null binding.
+- Blockers: none
