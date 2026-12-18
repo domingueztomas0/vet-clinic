@@ -95,3 +95,24 @@ One entry per increment, appended by the implementation agent after each run.
   - Passwords are limited to 8..72 characters (72 is the BCrypt byte limit). DELETE returns 204 and is idempotent for an already inactive employee. PUT cannot change `active` (no reactivation endpoint, not in scope). Authorization is a class-level `@PreAuthorize("hasRole('ADMIN')")`.
   - The list returns Spring Data's `Page` as is; Spring Data logs a warning that the `PageImpl` JSON shape is not guaranteed stable. Switching globally to `PageSerializationMode.VIA_DTO` could be decided in a later increment.
 - Blockers: none
+
+## INC-04: Owner CRUD with soft delete
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/owner/Owner.java, OwnerRepository.java, OwnerRequest.java, OwnerResponse.java, OwnerService.java, OwnerController.java
+  - src/test/java/com/tomas/vetclinic/owner/OwnerControllerIntegrationTest.java, OwnerRepositoryTest.java
+  - context/PLAN.md (INC-04 status only)
+- Tests run: `./mvnw test -Dtest=OwnerControllerIntegrationTest,OwnerRepositoryTest`: 14 tests, 0 failures. `./mvnw verify`: 65 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Blank name returns 400; existing phone returns 409 with a clear message (evidence: returns400WithFieldDetailForBlankFullName, returns409WithClearMessageForDuplicatePhone; also returns409ForDuplicatePhoneOfSoftDeletedOwner, returns409WhenUpdatingToPhoneOfAnotherOwner)
+  - [x] Deleted owner absent from list and GET by id returns 404 (evidence: deletedOwnerIsAbsentFromListAndGetByIdReturns404)
+  - [x] VET can GET but gets 403 on POST, PUT, DELETE (evidence: vetCanReadButGets403OnWrites); no token gives 401 (returns401OnEveryOwnerEndpointWithoutToken)
+  - [x] Unique and index constraints on phone (evidence: OwnerRepositoryTest.rejectsTwoOwnersWithTheSamePhone, phoneColumnHasUniqueConstraintAndExplicitIndex)
+  - [x] Phone and email validation, optional email (evidence: returns400ForBlankPhoneInvalidPhoneAndInvalidEmail, acceptsOwnerWithoutEmail)
+  - [x] ./mvnw verify passes (evidence: 65 tests, 0 failures)
+- Decisions:
+  - Phone pattern: optional leading `+`, then a digit, then 5 to 19 digits, spaces, parentheses or hyphens (`^\+?[0-9][0-9 ()-]{5,19}$`). Phone and name are trimmed before the uniqueness check and storing; blank email is stored as null.
+  - Duplicate phone is checked in the service (including soft-deleted owners) with a clear 409 message; the DB unique constraint plus explicit index `idx_owner_phone` remain as the safety net.
+  - `OwnerService.softDelete` is the hook for the INC-14 guard. It sets `deleted` and `deletedAt` (from the injectable `Clock`). DELETE on an already deleted owner returns 404.
+  - Reads are protected per method with `@PreAuthorize` (ADMIN and VET for reads, ADMIN for writes). The repository test is an `@IntegrationTest` (full context, H2 `INFORMATION_SCHEMA` for index check) rather than `@DataJpaTest`, to avoid adding a test starter.
+- Blockers: none
