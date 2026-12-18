@@ -116,3 +116,26 @@ One entry per increment, appended by the implementation agent after each run.
   - `OwnerService.softDelete` is the hook for the INC-14 guard. It sets `deleted` and `deletedAt` (from the injectable `Clock`). DELETE on an already deleted owner returns 404.
   - Reads are protected per method with `@PreAuthorize` (ADMIN and VET for reads, ADMIN for writes). The repository test is an `@IntegrationTest` (full context, H2 `INFORMATION_SCHEMA` for index check) rather than `@DataJpaTest`, to avoid adding a test starter.
 - Blockers: none
+
+## INC-05: Pet CRUD with soft delete
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/pet/Pet.java, Species.java, Sex.java, PetRepository.java, PetRequest.java, PetResponse.java, PetService.java, PetController.java
+  - src/test/java/com/tomas/vetclinic/pet/PetControllerIntegrationTest.java, PetRepositoryTest.java
+  - context/PLAN.md (INC-05 status only)
+- Tests run: `./mvnw test -Dtest=PetControllerIntegrationTest,PetRepositoryTest`: 16 tests, 0 failures. `./mvnw verify`: 81 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Blank name returns 400, duplicate chip returns 409, two null chips accepted (evidence: returns400WithFieldDetailForBlankName, returns409WithClearMessageForDuplicateChipNumber, acceptsTwoPetsWithoutChipNumber, PetRepositoryTest.allowsManyPetsWithNullChipNumber)
+  - [x] Deleted pet absent from GET /api/pets and GET by id returns 404 (evidence: deletedPetIsAbsentFromListAndGetByIdReturns404)
+  - [x] Pets of a soft-deleted owner are not listed (evidence: petsOfSoftDeletedOwnerAreNotReturnedByListings)
+  - [x] VET gets 403 on POST, PUT, DELETE; reads allowed; no token 401 (evidence: vetCanReadButGets403OnWrites, returns401OnEveryPetEndpointWithoutToken)
+  - [x] Indexes on pets.name and pets.chip_number exist (evidence: PetRepositoryTest.nameAndChipNumberColumnsAreIndexed; unique chip: rejectsTwoPetsWithTheSameChipNumber)
+  - [x] Creating a pet for a missing or soft-deleted owner returns 404 (evidence: returns404WhenCreatingPetForMissingOrDeletedOwner)
+  - [x] ownerId filter and per-owner listing (evidence: listFiltersByOwnerId)
+  - [x] ./mvnw verify passes (evidence: 81 tests, 0 failures)
+- Decisions:
+  - Sex values `MALE`, `FEMALE`, `UNKNOWN` (recorded as required); sex defaults to `UNKNOWN` when omitted. Required request fields are only `name` and `species`. Weight is `BigDecimal` (precision 8, scale 2, positive). Blank chip, breed and color are stored as null; name and chip are trimmed.
+  - Table `pets`, indexes `idx_pet_name` and `idx_pet_chip_number`, plus a unique constraint on `chip_number`. The duplicate chip is checked in the service for a clear 409 message (DB constraint is the safety net). Chip uniqueness includes soft-deleted pets.
+  - Pets of a soft-deleted owner are hidden in listings via the owner's `deleted` flag. GET by id, PUT and DELETE also return 404 for them (a stricter reading than the listings-only wording of PLAN.md). `GET /api/owners/{ownerId}/pets` returns 404 for a deleted or missing owner. INC-14 history must read pets through its own query, not `findActiveById`.
+  - PUT cannot move a pet to another owner. All pet endpoints live in one `PetController` with full paths because they span `/api/owners/...` and `/api/pets/...`.
+- Blockers: none
