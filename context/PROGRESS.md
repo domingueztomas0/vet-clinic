@@ -184,3 +184,25 @@ One entry per increment, appended by the implementation agent after each run.
   - Each list is capped at 50 results, ordered by name (no pagination, not required by PLAN.md). LIKE wildcards in input are escaped and treated literally. Chip match is exact and case-sensitive so the chip index stays usable.
   - Unused criteria are passed as `%` or empty-string sentinels rather than null parameters, to avoid untyped null binding.
 - Blockers: none
+
+## INC-08: Audit log infrastructure and read endpoint
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/audit/: AuditAction, AuditLog, AuditLogRepository, AuditService, AuditLogResponse, AuditLogController
+  - src/test/java/com/tomas/vetclinic/audit/AuditServiceIntegrationTest.java, AuditLogControllerIntegrationTest.java, AuditLogRepositoryTest.java
+  - context/PLAN.md (INC-08 status only)
+- Tests run: `./mvnw test -Dtest=AuditServiceIntegrationTest,AuditLogControllerIntegrationTest,AuditLogRepositoryTest`: 11 tests, 0 failures. `./mvnw verify`: 114 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] `AuditService.record` in a transaction as a given user persists one row with correct employee and non-null timestamp (evidence: AuditServiceIntegrationTest.persistsOneRowWithActingEmployeeAndTimestampInsideTransaction)
+  - [x] Rollback of the surrounding transaction leaves no audit row (evidence: leavesNoAuditRowWhenSurroundingTransactionRollsBack; also rejectsRecordingOutsideATransaction for the MANDATORY propagation)
+  - [x] ADMIN queries `entityType` and `entityId` and sees only matching rows (evidence: AuditLogControllerIntegrationTest.adminSeesOnlyRowsMatchingEntityTypeAndEntityId); VET 403 (returns403ForVet), no token 401 (returns401WithoutToken)
+  - [x] Newest first and filters action, employeeId, from, to (evidence: listsNewestFirstAndFiltersByActionAndEmployee, filtersByTimestampRange, returns400ForInvalidFilterValues)
+  - [x] Index on (entityType, entityId) and append-only (evidence: AuditLogRepositoryTest.entityTypeAndEntityIdAreIndexedTogether, repositoryExposesNoUpdateOrDeleteOperations)
+  - [x] ./mvnw verify passes (evidence: 114 tests, 0 failures)
+- Decisions:
+  - Table `audit_logs`, index `idx_audit_entity` on (entity_type, entity_id). `AuditLog` is a Hibernate `@Immutable` entity with no setters and a package-private constructor; it does not extend `BaseEntity` because it has its own `timestamp`. The repository extends plain `Repository` and exposes only `save`, `count` and `search`, so no update or delete is possible.
+  - `entityType` is a free string (for example `APPOINTMENT`), `action` is the `AuditAction` enum from the plan. `oldValue` and `newValue` are strings up to 1000 characters. The actor is stored as `employeeId` plus `employeeUsername` (denormalized, no FK, so history survives employee changes).
+  - `record` uses `Propagation.MANDATORY`: calling it without a surrounding transaction throws `IllegalTransactionStateException` (a programming error, so it surfaces as 500 if it ever happens). It returns the saved `AuditLog`.
+  - Filters `from` and `to` are ISO-8601 `Instant` query parameters, both inclusive. Results are ordered by timestamp desc, then id desc.
+  - Tests seed audit rows by putting a `JwtAuthenticationToken` in the `SecurityContextHolder` and using a `TransactionTemplate`; each test uses a unique `entityType` so tests stay independent.
+- Blockers: none
