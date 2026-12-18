@@ -139,3 +139,23 @@ One entry per increment, appended by the implementation agent after each run.
   - Pets of a soft-deleted owner are hidden in listings via the owner's `deleted` flag. GET by id, PUT and DELETE also return 404 for them (a stricter reading than the listings-only wording of PLAN.md). `GET /api/owners/{ownerId}/pets` returns 404 for a deleted or missing owner. INC-14 history must read pets through its own query, not `findActiveById`.
   - PUT cannot move a pet to another owner. All pet endpoints live in one `PetController` with full paths because they span `/api/owners/...` and `/api/pets/...`.
 - Blockers: none
+
+## INC-06: Service and Medication price lists CRUD
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/catalog/: ServiceItem, ServiceItemRepository, ServiceItemRequest, ServiceItemResponse, ServiceItemService, ServiceItemController, Medication, MedicationRepository, MedicationRequest, MedicationResponse, MedicationService, MedicationController, CatalogSupport
+  - src/test/java/com/tomas/vetclinic/catalog/ServiceItemControllerIntegrationTest.java, MedicationControllerIntegrationTest.java
+  - context/PLAN.md (INC-06 status only)
+- Tests run: `./mvnw test -Dtest=ServiceItemControllerIntegrationTest,MedicationControllerIntegrationTest`: 13 tests, 0 failures. `./mvnw verify`: 94 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN can create, read, update, list and delete both catalogs (evidence: adminCreatesReadsUpdatesAndDeletesService, adminCreatesReadsUpdatesAndDeletesMedication, listIsPaginatedAndFiltersByNameContainsIgnoringCase in both classes)
+  - [x] Duplicate code or SKU returns 409 (evidence: returns409ForDuplicateCodeOnCreateAndUpdate, returns409ForDuplicateSkuOnCreateAndUpdate)
+  - [x] Negative price or blank name returns 400 (evidence: returns400ForBlankNameNegativePriceAndInvalidDuration, returns400ForBlankNameAndNegativePrices)
+  - [x] VET can read but gets 403 on writes; no token 401 (evidence: vetCanReadButGets403OnWrites in both classes, returns401OnEvery...EndpointWithoutToken)
+  - [x] ./mvnw verify passes (evidence: 94 tests, 0 failures)
+- Decisions:
+  - Classes live in package `catalog` (Assumption 1). Tables `services` and `medications`. Money fields are `BigDecimal` precision 12, scale 2, validated with `@DecimalMin("0.00")` and `@Digits(10, 2)`; a price of 0 is allowed. `durationMinutes` is `@Min(1)`.
+  - The `name` filter is a case-insensitive contains match in JPQL (`lower(name) like :pattern escape '\'`), with LIKE wildcards in the input escaped (`CatalogSupport`).
+  - Duplicate code or SKU is checked in the service for a clear 409 message (values trimmed); the DB unique constraint is the safety net. Delete is a hard delete with an immediate flush so a future FK violation surfaces as 409 through the existing `DataIntegrityViolationException` handler. The referenced-item delete 409 cannot be tested yet, because no entity references the catalogs until INC-12; INC-12 must add that test (and may add an explicit reference check).
+  - The medication `dosageForm` is optional; blank is stored as null.
+- Blockers: none
