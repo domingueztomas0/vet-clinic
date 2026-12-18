@@ -206,3 +206,50 @@ One entry per increment, appended by the implementation agent after each run.
   - Filters `from` and `to` are ISO-8601 `Instant` query parameters, both inclusive. Results are ordered by timestamp desc, then id desc.
   - Tests seed audit rows by putting a `JwtAuthenticationToken` in the `SecurityContextHolder` and using a `TransactionTemplate`; each test uses a unique `entityType` so tests stay independent.
 - Blockers: none
+
+## INC-09: Appointment entity - create, read, list
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: AppointmentStatus, Appointment, AppointmentRepository, AppointmentRequest, ClinicalNotesRequest, AppointmentResponse, AppointmentService, AppointmentController
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentControllerIntegrationTest.java
+  - context/PLAN.md (INC-09 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentControllerIntegrationTest`: 14 tests, 0 failures. `./mvnw verify`: 128 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN creates an appointment: BOOKED, pet, vet, responsible admin id, total 0, balance 0 (evidence: adminCreatesAppointmentAndResponseShowsBookedStatusAndZeroTotals)
+  - [x] VET on POST gets 403 (evidence: vetGets403OnCreateAndNoTokenGets401)
+  - [x] Vet A 403 on vet B's appointment, 200 on own; vet A's list never has vet B's, `vetId=B` gives an empty page (evidence: vetGets403OnAnotherVetsAppointmentAnd200OnOwn, vetListNeverContainsAnotherVetsAppointmentsEvenWithVetIdFilter)
+  - [x] One test per list filter (evidence: listFiltersByDateRange, listFiltersByVet, listFiltersByPet, listFiltersByStatus)
+  - [x] Soft-deleted pet (or pet of a soft-deleted owner) gives 409, missing fields give 400 (evidence: returns409WhenCreatingForSoftDeletedPetOrPetOfDeletedOwner, returns400ForMissingRequiredFields)
+  - [x] Clinical notes: assigned VET only, allowed only in CHECKED_IN, IN_PROGRESS, ON_HOLD, else 409 (evidence: assignedVetEditsClinicalNotesWhileInEditableStatus, clinicalNotesAreAllowedOnlyInCheckedInInProgressAndOnHold, clinicalNotesReturn403ForAdminAndForAnotherVetAnd401WithoutToken)
+  - [x] ./mvnw verify passes (evidence: 128 tests, 0 failures)
+- Decisions:
+  - The "empty collections for line items, prescriptions and payments" were not added to the entity, because their entity classes do not exist yet; INC-12 and INC-13 add the mappings. `getTotal()` and `getBalance()` return `0.00` placeholders.
+  - Pet missing or vet missing gives 404; a vet that is inactive or not role VET gives 400 (`BadRequestException`). Complaint is required (not blank, max 2000).
+  - The temporary editable-status constant is a private `Set` in `AppointmentService` (INC-10 replaces it with the state machine). Clinical-notes PATCH is `hasRole('VET')`; an ADMIN or another VET gets 403 (403 is checked before the status 409). Null fields in the PATCH body are left unchanged.
+  - List: `from` and `to` are ISO `LocalDateTime` parameters, both inclusive; default sort is `dateTime` desc. A VET with `vetId` of another vet gets an empty page.
+  - `AppointmentResponse` has nested `pet` (id, name, species, ownerId) and `vet` (id, fullName, specialization) summaries plus `responsibleAdminId`.
+  - The `Appointment` status has no setter yet (transitions arrive in INC-11); tests set the status through `JdbcTemplate`. Table `appointments` with indexes on date_time, vet_id and pet_id. Test phone numbers start at 900_000_000 to avoid clashing with other test classes sharing the H2 database.
+- Blockers: none
+
+## INC-10: Appointment state machine component with unit tests
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/statemachine/: AppointmentStateMachine, Transition, TransitionKind, TransitionContext, InvalidTransitionException
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentService.java (the temporary editable-status constant was replaced by `AppointmentStateMachine.isEditable`; the state machine is injected)
+  - src/test/java/com/tomas/vetclinic/appointment/statemachine/AppointmentStateMachineTest.java
+  - context/PLAN.md (INC-10 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentStateMachineTest`: 158 tests, 0 failures. `./mvnw verify`: 286 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Parameterized test over all 8 x 8 pairs: allowed pairs succeed for the right role in a valid context, every other pair (and role) throws `InvalidTransitionException` (evidence: acceptsEveryAllowedPairForTheRightRoleAndRejectsEveryOtherCombination, coversSixtyFourStatusPairs)
+  - [x] Per allowed edge: wrong role, VET who is not assigned (evidence: rejectsTheWrongRoleOnEveryForwardAndCancelEdge, rejectsAVetWhoIsNotTheAssignedVetOnEveryVetEdge); each guard failing: deleted pet and deleted owner (rejectsCheckInWhenThePetIsDeleted, rejectsCheckInWhenTheOwnerIsDeleted), missing or blank reason (rejectsPuttingOnHoldWithoutAReason, rejectsCancellationWithoutAReason), blank diagnosis (rejectsReadyWithAMissingOrBlankDiagnosis), balance 0.01 and -0.01 (rejectsPaidWhenTheBalanceIsNotZero)
+  - [x] Rollbacks: five succeed for ADMIN with a reason, fail without a reason and for a VET; CLOSED and CANCELLED reject every target (evidence: rollbackSucceedsForAnAdminWithAReason, rollbackFailsWithoutAReason, rollbackFailsForAVetExceptOnHoldToInProgressWhichIsTheNormalForwardEdge, terminalStatusesRejectEveryTargetForEveryActor, rejectsRollbackFromClosedToPaidAndFromCancelledToBooked)
+  - [x] Self-transitions rejected (evidence: rejectsSelfTransitions)
+  - [x] `isEditable` and `canAcceptPayments` for every status (evidence: isEditableIsTrueOnlyForCheckedInInProgressAndOnHold, canAcceptPaymentsIsTrueOnlyForReady)
+  - [x] Temporary editable constant moved to the state machine (evidence: existing AppointmentControllerIntegrationTest.clinicalNotesAreAllowedOnlyInCheckedInInProgressAndOnHold still passes)
+  - [x] ./mvnw verify passes (evidence: 286 tests, 0 failures)
+- Decisions:
+  - `AppointmentStateMachine` is a stateless `@Component`. Edges are data: a `List<Edge>` (from, to, kind, actor, guards) indexed by origin status in an `EnumMap`; `Actor` (ADMIN, ASSIGNED_VET) and `Guard` (PET_ACTIVE, OWNER_ACTIVE, REASON_PROVIDED, DIAGNOSIS_PROVIDED, ZERO_BALANCE) are private enums with predicates and failure messages. ON_HOLD to IN_PROGRESS is declared twice (FORWARD for the assigned VET, ROLLBACK for ADMIN with a reason). The edge table is in the class Javadoc.
+  - `Transition` is a record (from, to, kind). `InvalidTransitionException` extends `BusinessRuleException` (409), and its message tells which rule failed (no edge, actor not allowed, or the guard message). `TransitionContext` is the record from the plan (actorRole, actorEmployeeId, assignedVetId, reason, diagnosis, balance, petActive, ownerActive). A null balance is treated as not zero. Null `current`, `target` or `ctx` are programming errors (NullPointerException).
+  - `ZERO_BALANCE` uses `compareTo(BigDecimal.ZERO) == 0`, so 0, 0.0 and 0.00 pass.
+  - The state machine only decides; storing the status and the audit entry come in INC-11.
+- Blockers: none
