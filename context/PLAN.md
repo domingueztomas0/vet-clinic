@@ -48,7 +48,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 ---
 
 ### INC-01: Foundations - error handling, configuration, health
-- Status: pending
+- Status: completed
 - Goal: Provide the consistent JSON error contract and base configuration that every later increment relies on, and expose `/actuator/health`.
 - Depends on: none
 - Scope:
@@ -64,7 +64,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 8 (error format), Acceptance 1, 2
 
 ### INC-02: Security, JWT authentication and Employee entity
-- Status: pending
+- Status: completed
 - Goal: Make the API stateless-secured, with a login endpoint issuing JWTs and role-based authorization, so all later endpoints are protected from the start.
 - Depends on: INC-01
 - Scope:
@@ -88,7 +88,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 2 (roles), 7 (authentication endpoint), 8 (Spring Security JWT), Acceptance 2, 3
 
 ### INC-03: Employee CRUD
-- Status: pending
+- Status: completed
 - Goal: Let ADMIN manage clinic staff accounts.
 - Depends on: INC-02
 - Scope:
@@ -106,7 +106,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 7 (CRUD for employees), Acceptance 3, 4
 
 ### INC-04: Owner CRUD with soft delete
-- Status: pending
+- Status: completed
 - Goal: Manage clients (pet owners) with unique phone, validation and soft deletion.
 - Depends on: INC-02
 - Scope:
@@ -123,7 +123,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Owner), 5.8, 7 (owners CRUD), 8 (indexes on owner phone), Acceptance 3, 4
 
 ### INC-05: Pet CRUD with soft delete
-- Status: pending
+- Status: completed
 - Goal: Manage pets belonging to owners, with unique optional chip number and soft deletion.
 - Depends on: INC-04
 - Scope:
@@ -142,7 +142,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Pet), 5.8, 6.1, 7 (pets CRUD), 8 (indexes on pet chip number and pet name), Acceptance 4
 
 ### INC-06: Service and Medication price lists CRUD
-- Status: pending
+- Status: completed
 - Goal: Provide the price-list catalog that line items and prescriptions will reference.
 - Depends on: INC-02
 - Scope:
@@ -158,7 +158,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Service, Medication), 7 (services and medications CRUD), Acceptance 3, 4
 
 ### INC-07: Search endpoint
-- Status: pending
+- Status: completed
 - Goal: Let staff find active owners and pets by owner name, phone, pet name or chip number.
 - Depends on: INC-05
 - Scope:
@@ -176,7 +176,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 6.6, 7 (search endpoint), Acceptance 9 (search part), 11
 
 ### INC-08: Audit log infrastructure and read endpoint
-- Status: pending
+- Status: completed
 - Goal: Provide the reusable audit service that later increments call, and the ADMIN-only endpoint to read it.
 - Depends on: INC-02
 - Scope:
@@ -191,7 +191,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (AuditLog), 5.7 (infrastructure), 7 (audit log endpoint), Acceptance 3, 8 (infrastructure)
 
 ### INC-09: Appointment entity - create, read, list
-- Status: pending
+- Status: completed
 - Goal: Introduce the core Appointment aggregate with booking, retrieval and filtered listing, including per-vet access control.
 - Depends on: INC-03, INC-05, INC-08
 - Scope:
@@ -211,7 +211,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Appointment), 6.2, 5.10 (read), 7 (appointment create, read, list), Acceptance 3, 10 (read side)
 
 ### INC-10: Appointment state machine component with unit tests
-- Status: pending
+- Status: completed
 - Goal: Implement every transition rule and guard in one dedicated, framework-light component, fully unit tested, before it is wired to HTTP.
 - Depends on: INC-09
 - Scope:
@@ -240,7 +240,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 4 (all edges), 5.1, 5.2, 5.5 (status set), 8 (state machine unit tests for every allowed and forbidden transition), Acceptance 5 (logic), 6 (logic)
 
 ### INC-11: Transition endpoint, audit and rollback wiring
-- Status: pending
+- Status: completed
 - Goal: Expose the state machine over HTTP, apply status changes atomically with their audit entries, and enforce 409 behavior.
 - Depends on: INC-10
 - Scope:
@@ -260,7 +260,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 4, 5.1, 5.2, 5.7 (status changes), 6.2, 6.3, 6.5, 7 (transition endpoint), Acceptance 5, 6 (partially, completed in INC-13), 8 (status part)
 
 ### INC-12: Line items, prescriptions, total and balance
-- Status: pending
+- Status: completed
 - Goal: Let the assigned VET record services, medications and prescriptions, and keep total and balance consistent with an audit trail.
 - Depends on: INC-06, INC-11
 - Scope:
@@ -289,7 +289,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (LineItem, Prescription), 5.3, 5.5, 5.6, 5.7 (total changes), 5.10, 6.3, 7 (line items and prescriptions), Acceptance 7, 8 (line item part), 10 (modify side)
 
 ### INC-13: Payments and the PAID guard
-- Status: pending
+- Status: completed
 - Goal: Register payments against the balance and enforce the zero-balance rule end to end.
 - Depends on: INC-12
 - Scope:
@@ -309,7 +309,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Payment), 5.3, 5.4, 5.7 (payments), 6.4, 7 (payments), Acceptance 6, 7, 8 (payment part)
 
 ### INC-14: Owner soft-delete guard and pet history
-- Status: pending
+- Status: completed
 - Goal: Enforce rule 9 and make sure that history survives soft deletion, via the pet history endpoint.
 - Depends on: INC-13
 - Scope:
@@ -326,7 +326,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 5.8, 5.9, 6.6, 7 (pet history), Acceptance 9, 10 (history)
 
 ### INC-15: End-to-end flows, authorization sweep and hardening
-- Status: pending
+- Status: completed
 - Goal: Prove that the whole system satisfies the acceptance criteria together, close remaining gaps and leave the build green.
 - Depends on: INC-14
 - Scope:

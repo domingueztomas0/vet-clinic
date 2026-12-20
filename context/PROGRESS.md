@@ -1,0 +1,405 @@
+# Implementation Progress
+
+One entry per increment, appended by the implementation agent after each run.
+
+## INC-01: Foundations - error handling, configuration, health
+- Result: completed
+- Files changed:
+  - src/main/resources/application.properties
+  - src/main/java/com/tomas/vetclinic/common/ApiException.java
+  - src/main/java/com/tomas/vetclinic/common/NotFoundException.java
+  - src/main/java/com/tomas/vetclinic/common/ConflictException.java
+  - src/main/java/com/tomas/vetclinic/common/BusinessRuleException.java
+  - src/main/java/com/tomas/vetclinic/common/ErrorResponse.java
+  - src/main/java/com/tomas/vetclinic/common/GlobalExceptionHandler.java
+  - src/main/java/com/tomas/vetclinic/common/BaseEntity.java
+  - src/test/java/com/tomas/vetclinic/common/ErrorTestController.java (throwaway, to be removed in INC-15)
+  - src/test/java/com/tomas/vetclinic/common/ErrorHandlingIntegrationTest.java
+  - context/PLAN.md (INC-01 status only)
+- Tests run: `./mvnw test -Dtest=ErrorHandlingIntegrationTest`: 12 tests, 0 failures. `./mvnw verify`: 13 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] GET /actuator/health returns 200 with {"status":"UP"} (evidence: ErrorHandlingIntegrationTest.healthEndpointReturnsUp)
+  - [x] Invalid body gives 400 with populated details and message (evidence: returns400WithFieldDetailsForInvalidBody)
+  - [x] NotFoundException gives 404 (evidence: returns404ForNotFoundException)
+  - [x] ConflictException gives 409 (evidence: returns409ForConflictException; also returns409ForBusinessRuleException and returns409ForDataIntegrityViolationWithoutLeakingSqlDetails)
+  - [x] Malformed JSON body gives 400 (evidence: returns400ForMalformedJsonBody)
+  - [x] All error tests assert the Assumption 4 JSON shape (evidence: assertErrorShape helper checks timestamp, status, error, message, path, details)
+  - [x] ./mvnw verify passes (evidence: 13 tests, 0 failures)
+- Decisions:
+  - `BusinessRuleException` extends `ConflictException` (409 subtype). `ApiException` is abstract and carries an `HttpStatus`.
+  - `ErrorResponse` nests a `FieldDetail(field, message)` record. `details` is always present (empty list when not field-related).
+  - Besides the handlers listed in PLAN.md, the handler also covers `HandlerMethodValidationException` (Spring 7 raises it for `@Min` etc. on request parameters, 400 with details). Spring's own 4xx exceptions (unknown path 404, unsupported method 405, unsupported media type 415, ...) keep their status in the shared error format instead of falling into the 500 catch-all. Only unexpected errors return 500 (message "Unexpected error", no stack trace in the body, logged server side).
+  - Spring Boot 4 uses Jackson 3: the ISO date setting is `spring.jackson.datatype.datetime.write-dates-as-timestamps=false` (the old `spring.jackson.serialization.write-dates-as-timestamps` key breaks context startup).
+  - `BaseEntity` uses `GenerationType.IDENTITY` and sets `createdAt` (`Instant`) in `@PrePersist`, so no JPA auditing is enabled.
+  - H2 console explicitly disabled (`spring.h2.console.enabled=false`), actuator exposure limited to `health` with details hidden. The datasource URL is a named in-memory DB (`jdbc:h2:mem:vetclinic;DB_CLOSE_DELAY=-1`).
+  - The test controller is mapped under `/test-errors/**` and is picked up by component scanning in every `@SpringBootTest`. INC-02 must make sure these test paths are not blocked by security in the tests that use them (or the controller is adjusted).
+  - The catch-all `Exception` handler would also catch Spring Security `AccessDeniedException` thrown from method security. INC-02 should add explicit handling (403/401) when it introduces `@PreAuthorize`.
+- Blockers: none
+
+## INC-02: Security, JWT authentication and Employee entity
+- Result: completed
+- Files changed:
+  - pom.xml (added `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, `spring-boot-starter-security-test` in test scope)
+  - src/main/resources/application.properties (app.jwt.*, app.bootstrap.admin.*)
+  - src/main/java/com/tomas/vetclinic/common/ClockConfig.java
+  - src/main/java/com/tomas/vetclinic/common/GlobalExceptionHandler.java (401 and 403 handlers)
+  - src/main/java/com/tomas/vetclinic/employee/Employee.java, EmployeeRole.java, EmployeeRepository.java
+  - src/main/java/com/tomas/vetclinic/security/: SecurityConfig, JwtProperties, JwtService, SecurityErrorWriter, JsonAuthenticationEntryPoint, JsonAccessDeniedHandler, CurrentUser, AuthController, AuthService, LoginRequest, LoginResponse, AdminBootstrap
+  - src/test/resources/application-test.properties
+  - src/test/java/com/tomas/vetclinic/support/IntegrationTest.java, TestUsers.java
+  - src/test/java/com/tomas/vetclinic/security/SecurityTestController.java (throwaway, to be removed in INC-15), SecurityIntegrationTest.java, AdminBootstrapIntegrationTest.java
+  - src/test/java/com/tomas/vetclinic/common/ErrorHandlingIntegrationTest.java (now authenticates with an ADMIN token, because `/test-errors/**` is protected)
+  - context/PLAN.md (INC-02 status only)
+- Tests run: `./mvnw test -Dtest=SecurityIntegrationTest,AdminBootstrapIntegrationTest,ErrorHandlingIntegrationTest`: 33 tests, 0 failures. `./mvnw verify`: 34 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Login with valid credentials returns 200 and a token (evidence: SecurityIntegrationTest.loginReturns200WithTokenForValidCredentials, tokenFromLoginGrantsAccessToProtectedEndpoint)
+  - [x] Wrong password returns 401 (evidence: loginReturns401ForWrongPassword; also loginReturns401ForUnknownUsername)
+  - [x] Inactive employee returns 401 (evidence: loginReturns401ForInactiveEmployee)
+  - [x] No token on a protected path returns 401 with the JSON error body (evidence: returns401WithJsonBodyWhenNoTokenIsSent, returns401WithJsonBodyForUnknownPathWithoutToken)
+  - [x] VET token on the ADMIN-only endpoint returns 403 with the JSON body, ADMIN gets 200 (evidence: returns403WithJsonBodyWhenVetCallsAdminOnlyEndpoint, returns200WhenAdminCallsAdminOnlyEndpoint)
+  - [x] Expired or tampered token returns 401 (evidence: returns401ForExpiredToken, returns401ForTokenWithTamperedPayload, returns401ForTokenSignedWithAnotherKey, returns401ForGarbageToken)
+  - [x] /actuator/health reachable without a token (evidence: SecurityIntegrationTest.healthEndpointIsReachableWithoutToken, ErrorHandlingIntegrationTest.healthEndpointReturnsUp)
+  - [x] Stored password hash is BCrypt, not the plain password (evidence: storesPasswordAsBcryptHashNotPlainText, AdminBootstrapIntegrationTest.createsDefaultAdminWithHashedPasswordAtStartup)
+  - [x] Default ADMIN seeding only when no employee exists (evidence: AdminBootstrapIntegrationTest.createsDefaultAdminWithHashedPasswordAtStartup, doesNotCreateAnotherEmployeeWhenOneAlreadyExists, seededAdminCanLogIn)
+  - [x] ./mvnw verify passes (evidence: 34 tests, 0 failures)
+- Decisions:
+  - JWT library (Assumption 2): the Spring Security oauth2 resource server starter with Nimbus (`spring-boot-starter-oauth2-resource-server`, resolves cleanly with Boot 4.2.0 / Security 7.2.0). Tokens are HS256, built with `NimbusJwtEncoder` and decoded by `NimbusJwtDecoder`. `jjwt` was not needed.
+  - Token claims: `sub` = username, `employeeId` (number), `role` (`ADMIN` or `VET`); the converter maps `role` to `ROLE_ADMIN` or `ROLE_VET`. `CurrentUser` reads these claims from the `Jwt` principal (no database call per request). A token of an employee deactivated after issuing stays valid until it expires (the login is what is blocked).
+  - Timestamp validation uses zero clock skew (default would be 60 s) and the injectable `Clock` bean (new `common/ClockConfig`).
+  - Login failures throw Spring's `BadCredentialsException`, which `GlobalExceptionHandler` maps to 401 (message "Invalid username or password" for both unknown user, wrong password and inactive employee, so the cause is not revealed). Handlers for `AuthenticationException` (401) and `AccessDeniedException` (403) were added so method-security denials do not fall into the 500 catch-all. Filter-level 401 and 403 are written by `JsonAuthenticationEntryPoint` and `JsonAccessDeniedHandler` through `SecurityErrorWriter` (Jackson 3 `ObjectMapper`).
+  - Default ADMIN seeding is an `ApplicationRunner` guarded by `app.bootstrap.admin.enabled` (true in main, false in the `test` profile). Dev defaults: `admin` / `admin123`, overridable through `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`. The JWT secret has a dev-only default overridable through `APP_JWT_SECRET` (at least 32 characters, validated at startup).
+  - Test support: `@IntegrationTest` (SpringBootTest, MockMvc, profile `test`) and the `TestUsers` component (creates employees with random usernames, returns `Bearer` header values, and can produce an expired token). Later increments should use these instead of hard-coded JWTs. `application-test.properties` sets the test secret and disables the bootstrap. `AdminBootstrapIntegrationTest` uses its own named H2 database so it starts empty.
+  - `Employee.role` is stored as a string enum in table `employees`; `username` is unique (column length 50). `EmployeeRepository` has `findByUsername`. Specialization rules and CRUD come in INC-03.
+- Blockers: none
+
+## INC-03: Employee CRUD
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/employee/Employee.java (added `updateProfile`, `changePasswordHash`)
+  - src/main/java/com/tomas/vetclinic/employee/EmployeeRepository.java (`existsByUsername`, `existsByUsernameAndIdNot`, JPQL `search` by role and active)
+  - src/main/java/com/tomas/vetclinic/employee/CreateEmployeeRequest.java, EmployeeRequest.java (update), EmployeeResponse.java, EmployeeService.java, EmployeeController.java
+  - src/test/java/com/tomas/vetclinic/employee/EmployeeControllerIntegrationTest.java
+  - context/PLAN.md (INC-03 status only)
+- Tests run: `./mvnw test -Dtest=EmployeeControllerIntegrationTest`: 17 tests, 0 failures. `./mvnw verify`: 51 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN creates a VET and the VET can log in (evidence: adminCreatesVetAndNewVetCanLogIn)
+  - [x] Blank fullName gives 400 with a details entry for the field (evidence: returns400WithFieldDetailForBlankFullName); duplicate username gives 409 (returns409ForDuplicateUsername, returns409WhenUpdatingToUsernameOfAnotherEmployee)
+  - [x] VET token gets 403 and no token gets 401 on all endpoints (evidence: vetTokenGets403OnEveryEmployeeEndpoint, returns401OnEveryEmployeeEndpointWithoutToken)
+  - [x] After DELETE, active=false, login 401, GET still returns the record (evidence: deleteDeactivatesEmployeeBlocksLoginAndKeepsRecordReadable)
+  - [x] No passwordHash or password in responses (evidence: responsesNeverContainPasswordOrHash)
+  - [x] ADMIN cannot deactivate themself, 409 (evidence: returns409WhenAdminDeactivatesThemself)
+  - [x] Validation of username length, password length, role, specialization only for VET; optional re-hashed password on update (evidence: returns400ForShortUsernameShortPasswordAndMissingRole, returns400WhenSpecializationIsGivenForAdmin, updateRehashesPasswordWhenGiven, updateChangesFieldsAndKeepsPasswordWhenNoneGiven)
+  - [x] ./mvnw verify passes (evidence: 51 tests, 0 failures)
+- Decisions:
+  - Separate request records: `CreateEmployeeRequest` (password required) and `EmployeeRequest` (used for PUT, password optional). The "specialization only for VET" rule is an `@AssertTrue` on both, so the 400 detail field is `specializationAllowedForRole`. A blank specialization is stored as null.
+  - Passwords are limited to 8..72 characters (72 is the BCrypt byte limit). DELETE returns 204 and is idempotent for an already inactive employee. PUT cannot change `active` (no reactivation endpoint, not in scope). Authorization is a class-level `@PreAuthorize("hasRole('ADMIN')")`.
+  - The list returns Spring Data's `Page` as is; Spring Data logs a warning that the `PageImpl` JSON shape is not guaranteed stable. Switching globally to `PageSerializationMode.VIA_DTO` could be decided in a later increment.
+- Blockers: none
+
+## INC-04: Owner CRUD with soft delete
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/owner/Owner.java, OwnerRepository.java, OwnerRequest.java, OwnerResponse.java, OwnerService.java, OwnerController.java
+  - src/test/java/com/tomas/vetclinic/owner/OwnerControllerIntegrationTest.java, OwnerRepositoryTest.java
+  - context/PLAN.md (INC-04 status only)
+- Tests run: `./mvnw test -Dtest=OwnerControllerIntegrationTest,OwnerRepositoryTest`: 14 tests, 0 failures. `./mvnw verify`: 65 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Blank name returns 400; existing phone returns 409 with a clear message (evidence: returns400WithFieldDetailForBlankFullName, returns409WithClearMessageForDuplicatePhone; also returns409ForDuplicatePhoneOfSoftDeletedOwner, returns409WhenUpdatingToPhoneOfAnotherOwner)
+  - [x] Deleted owner absent from list and GET by id returns 404 (evidence: deletedOwnerIsAbsentFromListAndGetByIdReturns404)
+  - [x] VET can GET but gets 403 on POST, PUT, DELETE (evidence: vetCanReadButGets403OnWrites); no token gives 401 (returns401OnEveryOwnerEndpointWithoutToken)
+  - [x] Unique and index constraints on phone (evidence: OwnerRepositoryTest.rejectsTwoOwnersWithTheSamePhone, phoneColumnHasUniqueConstraintAndExplicitIndex)
+  - [x] Phone and email validation, optional email (evidence: returns400ForBlankPhoneInvalidPhoneAndInvalidEmail, acceptsOwnerWithoutEmail)
+  - [x] ./mvnw verify passes (evidence: 65 tests, 0 failures)
+- Decisions:
+  - Phone pattern: optional leading `+`, then a digit, then 5 to 19 digits, spaces, parentheses or hyphens (`^\+?[0-9][0-9 ()-]{5,19}$`). Phone and name are trimmed before the uniqueness check and storing; blank email is stored as null.
+  - Duplicate phone is checked in the service (including soft-deleted owners) with a clear 409 message; the DB unique constraint plus explicit index `idx_owner_phone` remain as the safety net.
+  - `OwnerService.softDelete` is the hook for the INC-14 guard. It sets `deleted` and `deletedAt` (from the injectable `Clock`). DELETE on an already deleted owner returns 404.
+  - Reads are protected per method with `@PreAuthorize` (ADMIN and VET for reads, ADMIN for writes). The repository test is an `@IntegrationTest` (full context, H2 `INFORMATION_SCHEMA` for index check) rather than `@DataJpaTest`, to avoid adding a test starter.
+- Blockers: none
+
+## INC-05: Pet CRUD with soft delete
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/pet/Pet.java, Species.java, Sex.java, PetRepository.java, PetRequest.java, PetResponse.java, PetService.java, PetController.java
+  - src/test/java/com/tomas/vetclinic/pet/PetControllerIntegrationTest.java, PetRepositoryTest.java
+  - context/PLAN.md (INC-05 status only)
+- Tests run: `./mvnw test -Dtest=PetControllerIntegrationTest,PetRepositoryTest`: 16 tests, 0 failures. `./mvnw verify`: 81 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Blank name returns 400, duplicate chip returns 409, two null chips accepted (evidence: returns400WithFieldDetailForBlankName, returns409WithClearMessageForDuplicateChipNumber, acceptsTwoPetsWithoutChipNumber, PetRepositoryTest.allowsManyPetsWithNullChipNumber)
+  - [x] Deleted pet absent from GET /api/pets and GET by id returns 404 (evidence: deletedPetIsAbsentFromListAndGetByIdReturns404)
+  - [x] Pets of a soft-deleted owner are not listed (evidence: petsOfSoftDeletedOwnerAreNotReturnedByListings)
+  - [x] VET gets 403 on POST, PUT, DELETE; reads allowed; no token 401 (evidence: vetCanReadButGets403OnWrites, returns401OnEveryPetEndpointWithoutToken)
+  - [x] Indexes on pets.name and pets.chip_number exist (evidence: PetRepositoryTest.nameAndChipNumberColumnsAreIndexed; unique chip: rejectsTwoPetsWithTheSameChipNumber)
+  - [x] Creating a pet for a missing or soft-deleted owner returns 404 (evidence: returns404WhenCreatingPetForMissingOrDeletedOwner)
+  - [x] ownerId filter and per-owner listing (evidence: listFiltersByOwnerId)
+  - [x] ./mvnw verify passes (evidence: 81 tests, 0 failures)
+- Decisions:
+  - Sex values `MALE`, `FEMALE`, `UNKNOWN` (recorded as required); sex defaults to `UNKNOWN` when omitted. Required request fields are only `name` and `species`. Weight is `BigDecimal` (precision 8, scale 2, positive). Blank chip, breed and color are stored as null; name and chip are trimmed.
+  - Table `pets`, indexes `idx_pet_name` and `idx_pet_chip_number`, plus a unique constraint on `chip_number`. The duplicate chip is checked in the service for a clear 409 message (DB constraint is the safety net). Chip uniqueness includes soft-deleted pets.
+  - Pets of a soft-deleted owner are hidden in listings via the owner's `deleted` flag. GET by id, PUT and DELETE also return 404 for them (a stricter reading than the listings-only wording of PLAN.md). `GET /api/owners/{ownerId}/pets` returns 404 for a deleted or missing owner. INC-14 history must read pets through its own query, not `findActiveById`.
+  - PUT cannot move a pet to another owner. All pet endpoints live in one `PetController` with full paths because they span `/api/owners/...` and `/api/pets/...`.
+- Blockers: none
+
+## INC-06: Service and Medication price lists CRUD
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/catalog/: ServiceItem, ServiceItemRepository, ServiceItemRequest, ServiceItemResponse, ServiceItemService, ServiceItemController, Medication, MedicationRepository, MedicationRequest, MedicationResponse, MedicationService, MedicationController, CatalogSupport
+  - src/test/java/com/tomas/vetclinic/catalog/ServiceItemControllerIntegrationTest.java, MedicationControllerIntegrationTest.java
+  - context/PLAN.md (INC-06 status only)
+- Tests run: `./mvnw test -Dtest=ServiceItemControllerIntegrationTest,MedicationControllerIntegrationTest`: 13 tests, 0 failures. `./mvnw verify`: 94 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN can create, read, update, list and delete both catalogs (evidence: adminCreatesReadsUpdatesAndDeletesService, adminCreatesReadsUpdatesAndDeletesMedication, listIsPaginatedAndFiltersByNameContainsIgnoringCase in both classes)
+  - [x] Duplicate code or SKU returns 409 (evidence: returns409ForDuplicateCodeOnCreateAndUpdate, returns409ForDuplicateSkuOnCreateAndUpdate)
+  - [x] Negative price or blank name returns 400 (evidence: returns400ForBlankNameNegativePriceAndInvalidDuration, returns400ForBlankNameAndNegativePrices)
+  - [x] VET can read but gets 403 on writes; no token 401 (evidence: vetCanReadButGets403OnWrites in both classes, returns401OnEvery...EndpointWithoutToken)
+  - [x] ./mvnw verify passes (evidence: 94 tests, 0 failures)
+- Decisions:
+  - Classes live in package `catalog` (Assumption 1). Tables `services` and `medications`. Money fields are `BigDecimal` precision 12, scale 2, validated with `@DecimalMin("0.00")` and `@Digits(10, 2)`; a price of 0 is allowed. `durationMinutes` is `@Min(1)`.
+  - The `name` filter is a case-insensitive contains match in JPQL (`lower(name) like :pattern escape '\'`), with LIKE wildcards in the input escaped (`CatalogSupport`).
+  - Duplicate code or SKU is checked in the service for a clear 409 message (values trimmed); the DB unique constraint is the safety net. Delete is a hard delete with an immediate flush so a future FK violation surfaces as 409 through the existing `DataIntegrityViolationException` handler. The referenced-item delete 409 cannot be tested yet, because no entity references the catalogs until INC-12; INC-12 must add that test (and may add an explicit reference check).
+  - The medication `dosageForm` is optional; blank is stored as null.
+- Blockers: none
+
+## INC-07: Search endpoint
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/search/: SearchController, SearchService, SearchResponse
+  - src/main/java/com/tomas/vetclinic/common/BadRequestException.java (new, 400)
+  - src/main/java/com/tomas/vetclinic/owner/OwnerRepository.java (JPQL `search`)
+  - src/main/java/com/tomas/vetclinic/pet/PetRepository.java (JPQL `search`, `findActiveByOwnerIds`)
+  - src/main/java/com/tomas/vetclinic/catalog/CatalogSupport.java (class and `containsPattern` made public for reuse)
+  - src/test/java/com/tomas/vetclinic/search/SearchControllerIntegrationTest.java
+  - context/PLAN.md (INC-07 status only)
+- Tests run: `./mvnw test -Dtest=SearchControllerIntegrationTest`: 9 tests, 0 failures. `./mvnw verify`: 103 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Exact phone returns the owner and their pets (evidence: searchByExactPhoneReturnsOwnerAndTheirPets)
+  - [x] Exact chip returns that pet (evidence: searchByExactChipReturnsThatPet)
+  - [x] Partial, case-insensitive owner name and pet name (evidence: searchByPartialCaseInsensitiveOwnerNameAndPetName)
+  - [x] Soft-deleted owner and pet never appear (evidence: softDeletedOwnerAndPetNeverAppear)
+  - [x] No token 401, no query 400 (evidence: returns401WithoutToken, returns400WhenNoQueryIsGiven); VET allowed (vetCanSearch)
+  - [x] ./mvnw verify passes (evidence: 103 tests, 0 failures)
+- Decisions:
+  - Design: `GET /api/search` with `q` (OR across owner name, phone, pet name, exact chip) and optional `ownerName`, `phone`, `petName`, `chip` that narrow the result (AND). Blank values count as absent; all absent gives 400 via the new `BadRequestException`.
+  - Response `{pets: [{id,name,species,breed,chipNumber,owner:{id,fullName,phone}}], owners: [{id,fullName,phone,email,pets:[{id,name,species,chipNumber}]}]}`. Owners list matches owner-level criteria (and, when `petName` or `chip` is given, requires an active pet matching it); the pets list also includes pets matched through owner name or phone, so a phone search returns the owner and their pets. Owner pet summaries contain only active pets.
+  - Each list is capped at 50 results, ordered by name (no pagination, not required by PLAN.md). LIKE wildcards in input are escaped and treated literally. Chip match is exact and case-sensitive so the chip index stays usable.
+  - Unused criteria are passed as `%` or empty-string sentinels rather than null parameters, to avoid untyped null binding.
+- Blockers: none
+
+## INC-08: Audit log infrastructure and read endpoint
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/audit/: AuditAction, AuditLog, AuditLogRepository, AuditService, AuditLogResponse, AuditLogController
+  - src/test/java/com/tomas/vetclinic/audit/AuditServiceIntegrationTest.java, AuditLogControllerIntegrationTest.java, AuditLogRepositoryTest.java
+  - context/PLAN.md (INC-08 status only)
+- Tests run: `./mvnw test -Dtest=AuditServiceIntegrationTest,AuditLogControllerIntegrationTest,AuditLogRepositoryTest`: 11 tests, 0 failures. `./mvnw verify`: 114 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] `AuditService.record` in a transaction as a given user persists one row with correct employee and non-null timestamp (evidence: AuditServiceIntegrationTest.persistsOneRowWithActingEmployeeAndTimestampInsideTransaction)
+  - [x] Rollback of the surrounding transaction leaves no audit row (evidence: leavesNoAuditRowWhenSurroundingTransactionRollsBack; also rejectsRecordingOutsideATransaction for the MANDATORY propagation)
+  - [x] ADMIN queries `entityType` and `entityId` and sees only matching rows (evidence: AuditLogControllerIntegrationTest.adminSeesOnlyRowsMatchingEntityTypeAndEntityId); VET 403 (returns403ForVet), no token 401 (returns401WithoutToken)
+  - [x] Newest first and filters action, employeeId, from, to (evidence: listsNewestFirstAndFiltersByActionAndEmployee, filtersByTimestampRange, returns400ForInvalidFilterValues)
+  - [x] Index on (entityType, entityId) and append-only (evidence: AuditLogRepositoryTest.entityTypeAndEntityIdAreIndexedTogether, repositoryExposesNoUpdateOrDeleteOperations)
+  - [x] ./mvnw verify passes (evidence: 114 tests, 0 failures)
+- Decisions:
+  - Table `audit_logs`, index `idx_audit_entity` on (entity_type, entity_id). `AuditLog` is a Hibernate `@Immutable` entity with no setters and a package-private constructor; it does not extend `BaseEntity` because it has its own `timestamp`. The repository extends plain `Repository` and exposes only `save`, `count` and `search`, so no update or delete is possible.
+  - `entityType` is a free string (for example `APPOINTMENT`), `action` is the `AuditAction` enum from the plan. `oldValue` and `newValue` are strings up to 1000 characters. The actor is stored as `employeeId` plus `employeeUsername` (denormalized, no FK, so history survives employee changes).
+  - `record` uses `Propagation.MANDATORY`: calling it without a surrounding transaction throws `IllegalTransactionStateException` (a programming error, so it surfaces as 500 if it ever happens). It returns the saved `AuditLog`.
+  - Filters `from` and `to` are ISO-8601 `Instant` query parameters, both inclusive. Results are ordered by timestamp desc, then id desc.
+  - Tests seed audit rows by putting a `JwtAuthenticationToken` in the `SecurityContextHolder` and using a `TransactionTemplate`; each test uses a unique `entityType` so tests stay independent.
+- Blockers: none
+
+## INC-09: Appointment entity - create, read, list
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: AppointmentStatus, Appointment, AppointmentRepository, AppointmentRequest, ClinicalNotesRequest, AppointmentResponse, AppointmentService, AppointmentController
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentControllerIntegrationTest.java
+  - context/PLAN.md (INC-09 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentControllerIntegrationTest`: 14 tests, 0 failures. `./mvnw verify`: 128 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] ADMIN creates an appointment: BOOKED, pet, vet, responsible admin id, total 0, balance 0 (evidence: adminCreatesAppointmentAndResponseShowsBookedStatusAndZeroTotals)
+  - [x] VET on POST gets 403 (evidence: vetGets403OnCreateAndNoTokenGets401)
+  - [x] Vet A 403 on vet B's appointment, 200 on own; vet A's list never has vet B's, `vetId=B` gives an empty page (evidence: vetGets403OnAnotherVetsAppointmentAnd200OnOwn, vetListNeverContainsAnotherVetsAppointmentsEvenWithVetIdFilter)
+  - [x] One test per list filter (evidence: listFiltersByDateRange, listFiltersByVet, listFiltersByPet, listFiltersByStatus)
+  - [x] Soft-deleted pet (or pet of a soft-deleted owner) gives 409, missing fields give 400 (evidence: returns409WhenCreatingForSoftDeletedPetOrPetOfDeletedOwner, returns400ForMissingRequiredFields)
+  - [x] Clinical notes: assigned VET only, allowed only in CHECKED_IN, IN_PROGRESS, ON_HOLD, else 409 (evidence: assignedVetEditsClinicalNotesWhileInEditableStatus, clinicalNotesAreAllowedOnlyInCheckedInInProgressAndOnHold, clinicalNotesReturn403ForAdminAndForAnotherVetAnd401WithoutToken)
+  - [x] ./mvnw verify passes (evidence: 128 tests, 0 failures)
+- Decisions:
+  - The "empty collections for line items, prescriptions and payments" were not added to the entity, because their entity classes do not exist yet; INC-12 and INC-13 add the mappings. `getTotal()` and `getBalance()` return `0.00` placeholders.
+  - Pet missing or vet missing gives 404; a vet that is inactive or not role VET gives 400 (`BadRequestException`). Complaint is required (not blank, max 2000).
+  - The temporary editable-status constant is a private `Set` in `AppointmentService` (INC-10 replaces it with the state machine). Clinical-notes PATCH is `hasRole('VET')`; an ADMIN or another VET gets 403 (403 is checked before the status 409). Null fields in the PATCH body are left unchanged.
+  - List: `from` and `to` are ISO `LocalDateTime` parameters, both inclusive; default sort is `dateTime` desc. A VET with `vetId` of another vet gets an empty page.
+  - `AppointmentResponse` has nested `pet` (id, name, species, ownerId) and `vet` (id, fullName, specialization) summaries plus `responsibleAdminId`.
+  - The `Appointment` status has no setter yet (transitions arrive in INC-11); tests set the status through `JdbcTemplate`. Table `appointments` with indexes on date_time, vet_id and pet_id. Test phone numbers start at 900_000_000 to avoid clashing with other test classes sharing the H2 database.
+- Blockers: none
+
+## INC-10: Appointment state machine component with unit tests
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/statemachine/: AppointmentStateMachine, Transition, TransitionKind, TransitionContext, InvalidTransitionException
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentService.java (the temporary editable-status constant was replaced by `AppointmentStateMachine.isEditable`; the state machine is injected)
+  - src/test/java/com/tomas/vetclinic/appointment/statemachine/AppointmentStateMachineTest.java
+  - context/PLAN.md (INC-10 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentStateMachineTest`: 158 tests, 0 failures. `./mvnw verify`: 286 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Parameterized test over all 8 x 8 pairs: allowed pairs succeed for the right role in a valid context, every other pair (and role) throws `InvalidTransitionException` (evidence: acceptsEveryAllowedPairForTheRightRoleAndRejectsEveryOtherCombination, coversSixtyFourStatusPairs)
+  - [x] Per allowed edge: wrong role, VET who is not assigned (evidence: rejectsTheWrongRoleOnEveryForwardAndCancelEdge, rejectsAVetWhoIsNotTheAssignedVetOnEveryVetEdge); each guard failing: deleted pet and deleted owner (rejectsCheckInWhenThePetIsDeleted, rejectsCheckInWhenTheOwnerIsDeleted), missing or blank reason (rejectsPuttingOnHoldWithoutAReason, rejectsCancellationWithoutAReason), blank diagnosis (rejectsReadyWithAMissingOrBlankDiagnosis), balance 0.01 and -0.01 (rejectsPaidWhenTheBalanceIsNotZero)
+  - [x] Rollbacks: five succeed for ADMIN with a reason, fail without a reason and for a VET; CLOSED and CANCELLED reject every target (evidence: rollbackSucceedsForAnAdminWithAReason, rollbackFailsWithoutAReason, rollbackFailsForAVetExceptOnHoldToInProgressWhichIsTheNormalForwardEdge, terminalStatusesRejectEveryTargetForEveryActor, rejectsRollbackFromClosedToPaidAndFromCancelledToBooked)
+  - [x] Self-transitions rejected (evidence: rejectsSelfTransitions)
+  - [x] `isEditable` and `canAcceptPayments` for every status (evidence: isEditableIsTrueOnlyForCheckedInInProgressAndOnHold, canAcceptPaymentsIsTrueOnlyForReady)
+  - [x] Temporary editable constant moved to the state machine (evidence: existing AppointmentControllerIntegrationTest.clinicalNotesAreAllowedOnlyInCheckedInInProgressAndOnHold still passes)
+  - [x] ./mvnw verify passes (evidence: 286 tests, 0 failures)
+- Decisions:
+  - `AppointmentStateMachine` is a stateless `@Component`. Edges are data: a `List<Edge>` (from, to, kind, actor, guards) indexed by origin status in an `EnumMap`; `Actor` (ADMIN, ASSIGNED_VET) and `Guard` (PET_ACTIVE, OWNER_ACTIVE, REASON_PROVIDED, DIAGNOSIS_PROVIDED, ZERO_BALANCE) are private enums with predicates and failure messages. ON_HOLD to IN_PROGRESS is declared twice (FORWARD for the assigned VET, ROLLBACK for ADMIN with a reason). The edge table is in the class Javadoc.
+  - `Transition` is a record (from, to, kind). `InvalidTransitionException` extends `BusinessRuleException` (409), and its message tells which rule failed (no edge, actor not allowed, or the guard message). `TransitionContext` is the record from the plan (actorRole, actorEmployeeId, assignedVetId, reason, diagnosis, balance, petActive, ownerActive). A null balance is treated as not zero. Null `current`, `target` or `ctx` are programming errors (NullPointerException).
+  - `ZERO_BALANCE` uses `compareTo(BigDecimal.ZERO) == 0`, so 0, 0.0 and 0.00 pass.
+  - The state machine only decides; storing the status and the audit entry come in INC-11.
+- Blockers: none
+
+## INC-11: Transition endpoint, audit and rollback wiring
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/TransitionRequest.java (new)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentController.java (`POST /{id}/transitions`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentService.java (`transition`, `AuditService` injected)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (`applyTransition`)
+  - src/main/java/com/tomas/vetclinic/common/GlobalExceptionHandler.java (`OptimisticLockingFailureException` to 409)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentTransitionIntegrationTest.java, AppointmentPaidGuardIntegrationTest.java (new)
+  - src/test/java/com/tomas/vetclinic/common/ErrorTestController.java, ErrorHandlingIntegrationTest.java (optimistic-lock case)
+  - context/PLAN.md (INC-11 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentTransitionIntegrationTest,AppointmentPaidGuardIntegrationTest,ErrorHandlingIntegrationTest`: 36 tests, 0 failures after fixing a test setup problem (see Decisions). `./mvnw verify`: 310 tests, 0 failures, BUILD SUCCESS. The concurrency test was also run 3 more times alone with no failures.
+- Completion criteria:
+  - [x] Full happy path with the right role per step, exactly 7 audit rows, none for creation, employee id asserted on each (evidence: AppointmentTransitionIntegrationTest.fullHappyPathSucceedsWithTheRightRoleAndWritesExactlyOneAuditRowPerStep)
+  - [x] CANCELLED from BOOKED and CHECKED_IN with a reason, reason stored in `cancellationReason`; 409 without a reason (evidence: cancelsFromBookedAndCheckedInWithAReasonAndStoresIt, returns409WhenCancellingWithoutAReason)
+  - [x] VET BOOKED to CHECKED_IN and ADMIN CHECKED_IN to IN_PROGRESS give 409; another VET gets 403; status unchanged and no audit row in each case (evidence: returns409ForAVetCheckingInAndAnAdminStartingTheVisit, returns403ForAnotherVetOnEveryTransitionAndLeavesStatusAndAuditUntouched, returns409ForTheAssignedVetOnAnAdminOnlyEdge)
+  - [x] Empty diagnosis to READY gives 409; soft-deleted pet (and owner) on check-in gives 409 (evidence: returns409WhenMovingToReadyWithAnEmptyOrBlankDiagnosis, returns409WhenCheckingInASoftDeletedPet, returns409WhenCheckingInAPetOfASoftDeletedOwner; also returns409WhenPuttingOnHoldWithoutAReason)
+  - [x] READY to PAID with a non-zero balance gives 409 and READY stays (evidence: AppointmentPaidGuardIntegrationTest.returns409WhenMovingToPaidWithANonZeroBalanceAndKeepsStatusReady, returns409ForAPennyOfBalanceInEitherDirection; zero balance succeeds in movesToPaidWhenTheBalanceIsZero)
+  - [x] ADMIN rollback READY to IN_PROGRESS with a reason gives 200 and one `STATUS_ROLLBACK` row; 409 without a reason; VET rollback gives 409; rollback or any move out of CLOSED or CANCELLED gives 409 (evidence: adminRollbackFromReadyToInProgressWithAReasonWritesOneRollbackAuditRow, returns409WhenAnAdminRollsBackWithoutAReason, returns409WhenTheAssignedVetAttemptsARollback, returns409WhenRollingBackOrMovingOutOfATerminalStatus)
+  - [x] Optimistic-lock conflict returns 409 (evidence: ErrorHandlingIntegrationTest.returns409ForOptimisticLockConflictWithoutLeakingEntityDetails for the mapping; twoConcurrentIdenticalTransitionsAcceptExactlyOneAndWriteOneAuditRow for two real concurrent requests: one 200, one 409, one audit row)
+  - [x] Response is the updated `AppointmentResponse`; 401 without token, 400 for a missing or unknown target, 404 for an unknown appointment (evidence: returns401WithoutTokenAnd400ForMissingOrUnknownTargetAnd404ForUnknownAppointment, jsonPath assertions in the happy path)
+  - [x] ./mvnw verify passes (evidence: 310 tests, 0 failures)
+- Decisions:
+  - Request body `{targetStatus, reason}`: `targetStatus` is required, `reason` is optional with max 500 characters. A blank reason is treated as absent, and a given reason is trimmed before it reaches the state machine and the audit entry.
+  - Order in `AppointmentService.transition`: load, VET-ownership check (403, same rule as reads), build the `TransitionContext` (balance from `Appointment.getBalance()`, pet and owner active flags, actor from `CurrentUser`), `decide`, apply, `flush`, then `AuditService.record`. The flush forces an optimistic-lock failure before the audit row is written, and both are in one transaction, so a rejected or conflicting transition leaves no status change and no audit row.
+  - Audit format: entityType `APPOINTMENT`, action `STATUS_ROLLBACK` for a ROLLBACK transition and `STATUS_CHANGE` for FORWARD and CANCEL. `oldValue` is `status=<FROM>` and `newValue` is `status=<TO>` plus `; reason=<reason>` when a reason was given (at most about 520 characters, within the 1000 column).
+  - Concurrency uses the existing `@Version` field (no explicit lock). `GlobalExceptionHandler` now maps `OptimisticLockingFailureException` to 409 with a generic message; before this it would have fallen into the 500 catch-all.
+  - Because line items and payments do not exist yet, the non-zero balance is simulated in `AppointmentPaidGuardIntegrationTest` with a `@MockitoSpyBean` on `AppointmentRepository` that returns a Mockito spy of the appointment with `getBalance()` stubbed. The entity is loaded inside a `TransactionTemplate` so its lazy owner is initialized. This test lives in its own class because the spy bean gives it its own Spring context. INC-13 should cover the same guard with real payments.
+  - A deterministic optimistic-lock conflict inside one request is not practical to force over MockMvc, so it is covered by the handler mapping test plus the two-thread race test (the second request gets either the invalid-transition 409 or the lock 409).
+  - The transition endpoint is `hasAnyRole('ADMIN', 'VET')`. Clinical notes are not an audit event (Assumption 13).
+- Blockers: none
+
+## INC-12: Line items, prescriptions, total and balance
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: LineItem, Prescription, LineItemRepository, PrescriptionRepository, LineItemRequest, PrescriptionRequest, LineItemResponse, PrescriptionResponse, AppointmentItemService, AppointmentItemController (all new)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (line item and prescription collections, add/remove/find methods, real `getTotal()` and `getBalance()`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentRepository.java (`findForUpdateById` with forced version increment)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentResponse.java (`lineItems` and `prescriptions`)
+  - src/main/java/com/tomas/vetclinic/catalog/ServiceItemService.java, MedicationService.java (explicit reference check on delete)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentItemIntegrationTest.java (new)
+  - context/PLAN.md (INC-12 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentItemIntegrationTest`: 28 tests, 0 failures (run twice). `./mvnw verify`: 338 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Service item (50.00 x 2) and medication (10.00 x 3) give total 130.00 and balance 130.00 in the response and on a fresh GET (evidence: totalAndBalanceAre130AfterAddingAServiceAndAMedicationInTheResponseAndOnAFreshGet)
+  - [x] Unit price is copied: after the service price changes to 80.00 the existing item keeps 50.00 and the total is unchanged, a new item uses 80.00 (evidence: unitPriceIsCopiedSoLaterPriceChangesAffectOnlyNewItems)
+  - [x] Removing an item recalculates the total, and each add and remove creates exactly one audit row whose old and new values match the totals (evidence: removingAnItemRecalculatesTheTotalAndEachChangeWritesExactlyOneMatchingAuditRow)
+  - [x] BOOKED, READY, PAID, CLOSED, CANCELLED return 409 for adding line items and prescriptions with no audit row; CHECKED_IN, IN_PROGRESS, ON_HOLD succeed (evidence: lineItemsAndPrescriptionsAreAcceptedOnlyInCheckedInInProgressAndOnHold, parameterized over all 8 statuses; removal in a non-editable status: returns409WhenRemovingItemsAndPrescriptionsInANonEditableStatusAndKeepsThemWithNoAuditRow)
+  - [x] Both or neither of `serviceId` and `medicationId` gives 400, quantity 0 gives 400 (evidence: returns400WhenBothOrNeitherOfServiceIdAndMedicationIdAreGivenOrQuantityIsInvalid; prescription validation: returns400ForAnInvalidPrescriptionBody)
+  - [x] Another VET and the ADMIN get 403 on all four endpoints, no token gets 401 (evidence: returns403ForAnotherVetAndForTheAdminOnEveryItemEndpointAndLeavesNothingChanged, returns401WithoutToken)
+  - [x] Deleting a service used by a line item returns 409 (also a medication used by a line item or a prescription, and deletion works again after the item is removed) (evidence: returns409WhenDeletingAServiceOrMedicationUsedByALineItemOrPrescription, serviceAndMedicationCanBeDeletedAgainAfterTheirLineItemsAreRemoved)
+  - [x] A prescription is created and removed and appears in the appointment response, with no audit row (evidence: prescriptionIsCreatedAppearsInTheAppointmentResponseAndIsRemovedWithoutAuditRows)
+  - [x] An item or prescription id of another appointment returns 404 (evidence: returns404WhenTheItemOrPrescriptionBelongsToAnotherAppointment; unknown service, medication, appointment and performer: returns404ForUnknownServiceMedicationAppointmentAndPerformer)
+  - [x] Exactly-one-target rule also enforced by the database (evidence: databaseRejectsALineItemWithBothOrNeitherOfServiceAndMedication)
+  - [x] ./mvnw verify passes (evidence: 338 tests, 0 failures)
+- Decisions:
+  - `LineItem` (table `line_items`) and `Prescription` (table `prescriptions`) live in the `appointment` package and are mapped as cascading, orphan-removing, `@OrderBy("id")`, `@BatchSize(50)` collections of `Appointment`. The DB check constraint is declared with the JPA `@Table(check = @CheckConstraint(...))` (portable SQL, no deprecated Hibernate `@Check`).
+  - Total and balance are computed from the collection, never stored: `total = sum(quantity * unitPrice)` at scale 2. `getBalance()` currently returns the total (there are no payments yet); INC-13 must subtract the payments there. The existing `AppointmentPaidGuardIntegrationTest` (which stubs `getBalance()`) still passes unchanged.
+  - Endpoints live in a new `AppointmentItemController` / `AppointmentItemService` (to keep `AppointmentService` small), class-level `@PreAuthorize("hasRole('VET')")`: an ADMIN gets 403, and a VET who is not assigned gets 403 from the service. POST returns 201 and DELETE returns 200, both with the updated `AppointmentResponse` (items, prescriptions, total, balance). There is no per-item GET.
+  - Check order: appointment 404, assigned vet 403, then for removals the item 404, then the editable-status 409 (via `AppointmentStateMachine.isEditable`). For adds: 403, 409 (status), then performer, service or medication lookups (404 or 400).
+  - Concurrency: the appointment is loaded with `findForUpdateById` (`LockModeType.OPTIMISTIC_FORCE_INCREMENT`, no fetch joins, so the lock applies only to the appointment). Changing the child collections would otherwise not bump the `@Version`. Two concurrent changes now conflict on commit and the loser gets 409 through the existing optimistic-lock handler, with its audit row rolled back (evidence: concurrentAddsNeverLoseAnItemOrItsAuditRow, which accepts any mix of 201 and 409 and checks that rows, audit rows and the last audited total agree).
+  - Audit entries use entityType `APPOINTMENT`, actions `LINE_ITEM_ADDED` and `LINE_ITEM_REMOVED`, and the format `total=130.00; balance=130.00` for old and new values (Assumption 13). They are written after a flush, in the same transaction.
+  - Request rules: `quantity` is required and at least 1 (no upper bound); `serviceId` xor `medicationId` is an `@AssertTrue` (the 400 detail field is `exactlyOneTargetGiven`); `performerId` defaults to the acting VET, an unknown employee is 404 and an inactive one is 400 (the same convention as the appointment vet). Prescription: `medicationId` required, `dosage` and `frequency` not blank (max 255, trimmed), `courseDays` at least 1.
+  - The service and medication delete guards now check `LineItemRepository.existsByServiceId`, `existsByMedicationId` and `PrescriptionRepository.existsByMedicationId` and return 409 with a clear message. This makes the `catalog` package depend on repositories of the `appointment` package (a package cycle, no bean cycle). The DB foreign key remains the safety net.
+  - `AppointmentResponse` gained `lineItems` (id, serviceId, medicationId, name, quantity, unitPrice, lineTotal, performerId) and `prescriptions` (id, medicationId, medicationName, dosage, frequency, courseDays). The name is the current catalog name, not a snapshot. Appointment lists include these too (lazy loading in batches of 50).
+  - Test phone numbers for the new class start at 940_000_000 to avoid clashing with other classes sharing the H2 database.
+- Blockers: none
+
+## INC-13: Payments and the PAID guard
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: Payment, PaymentRequest, PaymentResponse, AppointmentPaymentService, AppointmentPaymentController, AmountsAudit (all new)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (`payments` collection, `addPayment`, `getPaid`, `getBalance` now subtracts the payments, `getPayments`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentResponse.java (`payments`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentItemService.java (uses the shared `AmountsAudit` formatter)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentPaymentIntegrationTest.java (new)
+  - context/PLAN.md (INC-13 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentPaymentIntegrationTest`: 19 tests, 0 failures. The concurrency test was also run 3 more times alone with no failures. `./mvnw verify`: 357 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Total 130.00: payment 100.00 gives balance 30.00, 30.01 returns 409, 30.00 gives balance 0.00, each payment writes exactly one audit row with the acting employee (evidence: paymentsReduceTheBalanceAndAnOverpaymentReturns409)
+  - [x] Amount 0 or negative returns 400 (also missing and more than 2 decimals) (evidence: returns400ForAZeroNegativeMissingOrTooPreciseAmount); a payment in IN_PROGRESS or PAID returns 409 (evidence: paymentsAreAcceptedOnlyInReady, parameterized over all 8 statuses)
+  - [x] READY to PAID with balance 30.00 returns 409 and stays READY; after paying in full PAID returns 200 and PAID to CLOSED returns 200 (evidence: returns409WhenMovingToPaidWithARealOutstandingBalanceThenPaidAndClosedAfterPayingInFull)
+  - [x] A VET gets 403 on POST payments, no token gets 401 (evidence: returns403ForAnyVetOnPostAndReturns401WithoutToken)
+  - [x] Invariant: total and balance in the response equal values computed from the line-item and payment rows after a mixed sequence of adds, removes, payments and a rollback (evidence: totalAndBalanceMatchValuesComputedFromTheRowsAfterAMixedSequenceOfAddsRemovesAndPayments)
+  - [x] ADMIN rollback PAID to READY keeps the payments, balance stays 0 (evidence: anAdminRollbackFromPaidToReadyKeepsThePaymentsAndTheBalanceStaysZero)
+  - [x] Concurrent payments cannot exceed the balance (evidence: concurrentPaymentsOfTheWholeBalanceAcceptExactlyOneAndWriteOneAuditRow: 4 parallel payments of the full balance, exactly one 201, one payment row, one audit row)
+  - [x] GET payments for ADMIN or the assigned VET, 403 for another VET, 404 for unknown appointment; payments embedded in the response with the date from the Clock (evidence: paymentsAreListedAndEmbeddedWithTheAmountAndTheRegistrationDateFromTheClock, returns403ForAnotherVetOnTheListAnd404ForAnUnknownAppointment)
+  - [x] Payments are never edited or deleted, and the DB rejects a non-positive amount (evidence: paymentsAreNeverEditedOrDeletedThroughTheApi, databaseRejectsAPaymentThatIsNotPositive)
+  - [x] ./mvnw verify passes (evidence: 357 tests, 0 failures)
+- Decisions:
+  - `Payment` (table `payments`, columns `amount` precision 12 scale 2 and `payment_date`, DB check `amount > 0`) lives in the `appointment` package. It has no setters, and `Appointment.payments` cascades only PERSIST with no orphan removal, so the code cannot edit or delete a payment. The date is `LocalDate.now(clock)` from the injectable `Clock` bean (UTC).
+  - `POST /api/appointments/{id}/payments` returns 201 with the updated `AppointmentResponse` (same convention as line items), including the `payments` list. `GET` returns a plain list of `PaymentResponse` (id, amount, date, createdAt), oldest first, not paginated. The POST is `hasRole('ADMIN')`. The GET is ADMIN or the assigned VET (another VET gets 403).
+  - Request amount: `@NotNull`, greater than 0 and at most 2 decimals (`@Digits(10, 2)`), so 0, negative and 10.001 give 400. Check order in the service: validation 400, appointment 404, status via `AppointmentStateMachine.canAcceptPayments` 409, amount above balance 409. A payment on an appointment with a zero balance is always 409.
+  - Concurrency reuses `AppointmentRepository.findForUpdateById` (`OPTIMISTIC_FORCE_INCREMENT`, from INC-12): the loser of two concurrent payments fails on commit with an optimistic-lock error, mapped to 409 by the existing handler, and its audit row is rolled back with it. A concurrent status transition also conflicts through the `@Version`.
+  - Audit entry: action `PAYMENT_REGISTERED`, entity `APPOINTMENT`, values in the same `total=...; balance=...` format as line items (shared by the new package-private `AmountsAudit`), so the old and new balance are both recorded.
+  - `Appointment.getBalance()` is `total - sum(payments)`, computed and never stored. The READY to PAID guard already read `getBalance()`, so no state machine or transition code changed. Known edge: after an ADMIN rollback READY to IN_PROGRESS (payments are kept, Assumption 10), the vet could remove line items so the balance becomes negative. It is then not zero, so PAID stays blocked until items are added, and no payment is accepted (any amount exceeds a negative balance). The plan defines no other rule for this case.
+  - The class comment of `AppointmentPaidGuardIntegrationTest` (simulated balance) was left unchanged. The real-payment path is now covered by the new test class. Test phone numbers for the new class start at 960_000_000.
+- Blockers: none
+
+## INC-14: Owner soft-delete guard and pet history
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/owner/OwnerService.java (rule 9 guard in `softDelete`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentRepository.java (`existsOpenForOwner`, `findHistory`)
+  - src/main/java/com/tomas/vetclinic/appointment/PetHistoryService.java, PetHistoryController.java (new)
+  - src/test/java/com/tomas/vetclinic/appointment/PetHistoryIntegrationTest.java (new)
+  - context/PLAN.md (INC-14 status only)
+- Tests run: `./mvnw test -Dtest=PetHistoryIntegrationTest`: 13 tests, 0 failures. `./mvnw verify`: 370 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Owner delete returns 409 and the owner stays active for BOOKED, CHECKED_IN, IN_PROGRESS, ON_HOLD, READY, PAID (evidence: returns409WhenDeletingAnOwnerWhoseAppointmentIsNotClosedOrCancelled, parameterized; also returns409WhenAnyOfSeveralPetsHasAnOpenAppointmentEvenIfOthersAreClosed)
+  - [x] Owner with only CLOSED or CANCELLED appointments, or none, returns 204 (evidence: keepsHistoryAndAppointmentsVisibleAfterAnOwnerWithOnlyClosedAndCancelledAppointmentsIsDeleted, returns204WhenDeletingAnOwnerWithoutPetsOrWithoutAppointments)
+  - [x] After that, owner and pets are absent from owners list, pets list and search; history still returns diagnoses and prescriptions; appointment GET returns 200 with pet and owner populated (evidence: keepsHistoryAndAppointmentsVisibleAfterAnOwnerWith...IsDeleted)
+  - [x] A soft-deleted pet still shows in the history and the appointment list (evidence: aPetSoftDeletedDirectlyStillShowsInTheHistoryAndInTheAppointmentList)
+  - [x] A VET sees only their own appointments in the history (evidence: aVetSeesOnlyTheirOwnAppointmentsOfThePetInTheHistory)
+  - [x] Also covered: newest first and pagination (listsTheHistoryNewestFirstAndPaginated), unknown pet 404 and no token 401 (returns404ForAnUnknownPetAnd401WithoutToken)
+  - [x] ./mvnw verify passes (evidence: 370 tests, 0 failures)
+- Decisions:
+  - The guard is a JPQL `existsOpenForOwner(ownerId, closedStatuses)` on `AppointmentRepository`; `OwnerService` now depends on it (owner package depends on appointment repository, no bean cycle). The 409 is checked after the owner 404.
+  - The history endpoint lives in the `appointment` package (`PetHistoryController`/`PetHistoryService`) and returns `Page<AppointmentResponse>` (already has diagnosis, anamnesis, line items, prescriptions, payments). The order is fixed to date and time descending, then id descending; a client `sort` parameter is ignored. Pet existence uses `existsById`, so soft-deleted pets work. For a VET the query filters on their own id, so another vet's appointments are never returned (empty page, Assumption 9).
+  - Pet soft delete is unchanged (no guard), per the plan.
+  - Test phone numbers for the new class start at 970_000_000.
+- Blockers: none
+
+## INC-15: End-to-end flows, authorization sweep and hardening
+- Result: completed
+- Files changed (tests only, no production code changed):
+  - src/test/java/com/tomas/vetclinic/support/ApiClient.java (new: MockMvc client, login through `/api/auth/login`, keeps every response body for leak checks)
+  - src/test/java/com/tomas/vetclinic/e2e/ClinicScenario.java (new: drives the flows over HTTP and counts the audit rows each accepted call must write)
+  - src/test/java/com/tomas/vetclinic/e2e/EndToEndFlowsIntegrationTest.java, AuthorizationSweepIntegrationTest.java, VetIsolationSweepIntegrationTest.java, HardeningIntegrationTest.java (new)
+  - src/test/java/com/tomas/vetclinic/security/SecurityIntegrationTest.java (now uses `/api/owners` and `/api/employees` instead of the test-only security endpoints)
+  - src/test/java/com/tomas/vetclinic/security/SecurityTestController.java (deleted)
+  - src/test/java/com/tomas/vetclinic/common/ErrorTestController.java (Javadoc only)
+  - context/PLAN.md (INC-15 status only)
+- Tests run: `./mvnw test -Dtest=EndToEndFlowsIntegrationTest,AuthorizationSweepIntegrationTest,VetIsolationSweepIntegrationTest,HardeningIntegrationTest,SecurityIntegrationTest`: 111 tests, 0 failures (after fixing two test-side problems: the page JSON puts `totalElements` under `page`, and the actuator health content type is `application/vnd.spring-boot.actuator.v3+json`). `./mvnw clean verify`: 463 tests, 0 failures, BUILD SUCCESS. Manual run: `./mvnw spring-boot:run`, `GET /actuator/health` returned `{"groups":["liveness","readiness"],"status":"UP"}`, `POST /api/auth/login` with `admin` / `admin123` returned a token, `GET /h2-console` and `GET /api/owners` without token returned 401. The app was stopped afterwards.
+- Completion criteria:
+  - [x] An end-to-end test per main flow of TASK.md section 6, with real HTTP calls and tokens from `/api/auth/login` (evidence: EndToEndFlowsIntegrationTest.flowRegisterAClientWithTwoPetsAndRejectDuplicatesAndVetWrites, flowBookAVisitStartsBookedAndIsVisibleOnlyToTheAssignedVet, flowRunAVisitWithOnHoldThenDischargePayAndClose (includes ON_HOLD, line items, prescription, partial payments, PAID, CLOSED), flowCancelABookedAndACheckedInAppointmentWithAReason, flowLookUpHistoryBySearchAndKeepItAfterTheOwnerIsSoftDeleted)
+  - [x] Authorization sweep: every business endpoint gives 401 without a token, 403 for the role that is not allowed, and never 401 or 403 for an allowed role (evidence: AuthorizationSweepIntegrationTest.returns401WithoutATokenOnEveryBusinessEndpoint and returns403ForTheRoleThatIsNotAllowedAndNeverForTheAllowedRole, 40 endpoints each; everyMappedApiEndpointIsCoveredByTheSweepTable fails if a mapped `/api` endpoint is missing from the table)
+  - [x] VET isolation sweep: read, notes, transitions, line items, prescriptions, payments (GET and POST) return 403 for a VET who is not assigned and change nothing; list, filters and pet history are filtered to empty (evidence: VetIsolationSweepIntegrationTest.aVetWhoIsNotAssignedGets403OnEveryAppointmentEndpointAndChangesNothing, listsAndPetHistoryAreFilteredForAVetWhoIsNotAssigned)
+  - [x] Audit consistency: after a full visit with an ON_HOLD pause, a removed item, two payments and a rollback, the audit rows equal 8 status changes + 1 rollback + 3 line-item adds + 1 remove + 2 payments = 15, rejected calls add none, every row has employee and timestamp, and the ADMIN endpoint returns them filtered by `entityType` and `entityId` (evidence: EndToEndFlowsIntegrationTest.auditLogHoldsExactlyOneRowPerStatusChangeLineItemChangeAndPaymentOfACompleteVisit)
+  - [x] Cleanup: `SecurityTestController` removed; no response leaks `passwordHash` or a password (evidence: responsesNeverExposePasswordsOrHashesEvenForEmployeeEndpoints, plus `assertNothingSensitiveWasReturned` at the end of every flow); error responses never contain a stack trace and always have exactly the shared fields for 400, 401, 403, 404, 405, 409, 415 and 500 (evidence: HardeningIntegrationTest.everyErrorStatusUsesOnlyTheSharedFormatAndNeverExposesAStackTrace); the H2 console is disabled and unreachable, and only `/actuator/health` is exposed (evidence: theH2ConsoleIsDisabledAndNotReachableWithOrWithoutAToken, onlyTheHealthActuatorEndpointIsExposedAndWithoutDetails)
+  - [x] `./mvnw clean verify` passes (evidence: 463 tests, 0 failures)
+  - [x] App starts, `/actuator/health` returns UP, login with the seeded ADMIN returns a token (evidence: manual `spring-boot:run` check described above)
+- Decisions:
+  - `ErrorTestController` (INC-01) was kept: no business endpoint can raise an unexpected exception, a constraint violation or an optimistic-lock conflict on demand, and ErrorHandlingIntegrationTest and the new error-format sweep depend on it. Its Javadoc now says it is test-only and why it stays. `SecurityTestController` (INC-02) was removed because real endpoints (`/api/employees` for ADMIN-only, `/api/owners` for any authenticated employee) cover the same rules; the one lost assertion (the `CurrentUser` claims echoed by the old endpoint) is covered by the audit tests, which check the acting employee id on every row.
+  - The sweep builds the 403 check from a valid request body per endpoint, because Bean Validation on `@RequestBody` runs before `@PreAuthorize` (an invalid body would return 400 instead of 403). Ids in the sweep are a non-existent `999999999`, so an allowed role gets 404 and no data is touched. The completeness test reads `RequestMappingHandlerMapping` to keep the table in sync with the code.
+  - The tests rely on role-aware responses as designed in PLAN.md: 403 for a VET on a single foreign appointment and an empty filtered page on lists and history (Assumption 9).
+  - The optional README section was not written (not requested). No Maven dependency was added and no production code was changed: the sweeps found no gap.
+  - Test phone numbers start at 980_000_000 (flows) and 990_000_000 (sweep) to avoid clashing with other test classes sharing the H2 database.
+- Blockers: none
