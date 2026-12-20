@@ -19,7 +19,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Throwaway controller that triggers each error type so the error contract can be tested.
+ * Test-only controller that triggers each error type so the error contract can be tested. It is kept because no
+ * business endpoint can raise an unexpected exception, a constraint violation or a lock conflict on demand.
  */
 @RestController
 @RequestMapping("/test-errors")

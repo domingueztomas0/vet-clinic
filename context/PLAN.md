@@ -326,7 +326,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 5.8, 5.9, 6.6, 7 (pet history), Acceptance 9, 10 (history)
 
 ### INC-15: End-to-end flows, authorization sweep and hardening
-- Status: pending
+- Status: completed
 - Goal: Prove that the whole system satisfies the acceptance criteria together, close remaining gaps and leave the build green.
 - Depends on: INC-14
 - Scope:

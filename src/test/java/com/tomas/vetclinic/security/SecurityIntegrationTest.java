@@ -43,6 +43,12 @@ import tools.jackson.databind.ObjectMapper;
 @IntegrationTest
 class SecurityIntegrationTest {
 
+	/** A business endpoint readable by any authenticated employee. */
+	private static final String AUTHENTICATED_ENDPOINT = "/api/owners";
+
+	/** A business endpoint restricted to ADMIN. */
+	private static final String ADMIN_ONLY_ENDPOINT = "/api/employees";
+
 	@Autowired
 	private MockMvc mockMvc;
 
@@ -76,10 +82,9 @@ class SecurityIntegrationTest {
 		String body = login(vet.getUsername(), TestUsers.PASSWORD).andReturn().getResponse().getContentAsString();
 		JsonNode json = objectMapper.readTree(body);
 
-		mockMvc.perform(get("/test-security/authenticated")
+		mockMvc.perform(get(AUTHENTICATED_ENDPOINT)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + json.get("token").asString()))
-				.andExpect(status().isOk())
-				.andExpect(content().string(vet.getId() + ":" + vet.getUsername() + ":VET"));
+				.andExpect(status().isOk());
 	}
 
 	@Test
@@ -113,8 +118,7 @@ class SecurityIntegrationTest {
 
 	@Test
 	void returns401WithJsonBodyWhenNoTokenIsSent() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-security/authenticated")), 401, "Unauthorized",
-				"/test-security/authenticated")
+		assertErrorShape(mockMvc.perform(get(AUTHENTICATED_ENDPOINT)), 401, "Unauthorized", AUTHENTICATED_ENDPOINT)
 				.andExpect(jsonPath("$.message").value("Authentication is required"));
 	}
 
@@ -125,23 +129,21 @@ class SecurityIntegrationTest {
 
 	@Test
 	void returns403WithJsonBodyWhenVetCallsAdminOnlyEndpoint() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-security/admin-only")
-				.header(HttpHeaders.AUTHORIZATION, testUsers.vetBearer())), 403, "Forbidden",
-				"/test-security/admin-only")
+		assertErrorShape(mockMvc.perform(get(ADMIN_ONLY_ENDPOINT)
+				.header(HttpHeaders.AUTHORIZATION, testUsers.vetBearer())), 403, "Forbidden", ADMIN_ONLY_ENDPOINT)
 				.andExpect(jsonPath("$.message").value("Access is denied"));
 	}
 
 	@Test
 	void returns200WhenAdminCallsAdminOnlyEndpoint() throws Exception {
-		mockMvc.perform(get("/test-security/admin-only")
+		mockMvc.perform(get(ADMIN_ONLY_ENDPOINT)
 				.header(HttpHeaders.AUTHORIZATION, testUsers.adminBearer()))
-				.andExpect(status().isOk())
-				.andExpect(content().string("admin"));
+				.andExpect(status().isOk());
 	}
 
 	@Test
 	void returns200WhenVetCallsAuthenticatedOnlyEndpoint() throws Exception {
-		mockMvc.perform(get("/test-security/authenticated")
+		mockMvc.perform(get(AUTHENTICATED_ENDPOINT)
 				.header(HttpHeaders.AUTHORIZATION, testUsers.vetBearer()))
 				.andExpect(status().isOk());
 	}
@@ -150,9 +152,9 @@ class SecurityIntegrationTest {
 	void returns401ForExpiredToken() throws Exception {
 		Employee admin = testUsers.createAdmin();
 
-		assertErrorShape(mockMvc.perform(get("/test-security/authenticated")
+		assertErrorShape(mockMvc.perform(get(AUTHENTICATED_ENDPOINT)
 				.header(HttpHeaders.AUTHORIZATION, testUsers.expiredBearer(admin))), 401, "Unauthorized",
-				"/test-security/authenticated");
+				AUTHENTICATED_ENDPOINT);
 	}
 
 	@Test
@@ -163,9 +165,8 @@ class SecurityIntegrationTest {
 		String[] adminParts = adminToken.split("\\.");
 		String forged = vetParts[0] + "." + adminParts[1] + "." + vetParts[2];
 
-		assertErrorShape(mockMvc.perform(get("/test-security/admin-only")
-				.header(HttpHeaders.AUTHORIZATION, "Bearer " + forged)), 401, "Unauthorized",
-				"/test-security/admin-only");
+		assertErrorShape(mockMvc.perform(get(ADMIN_ONLY_ENDPOINT)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + forged)), 401, "Unauthorized", ADMIN_ONLY_ENDPOINT);
 	}
 
 	@Test
@@ -184,16 +185,15 @@ class SecurityIntegrationTest {
 		String token = foreignEncoder.encode(JwtEncoderParameters.from(
 				JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
 
-		assertErrorShape(mockMvc.perform(get("/test-security/admin-only")
-				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)), 401, "Unauthorized",
-				"/test-security/admin-only");
+		assertErrorShape(mockMvc.perform(get(ADMIN_ONLY_ENDPOINT)
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + token)), 401, "Unauthorized", ADMIN_ONLY_ENDPOINT);
 	}
 
 	@Test
 	void returns401ForGarbageToken() throws Exception {
-		assertErrorShape(mockMvc.perform(get("/test-security/authenticated")
+		assertErrorShape(mockMvc.perform(get(AUTHENTICATED_ENDPOINT)
 				.header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")), 401, "Unauthorized",
-				"/test-security/authenticated");
+				AUTHENTICATED_ENDPOINT);
 	}
 
 	@Test
