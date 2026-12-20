@@ -1,5 +1,6 @@
 package com.tomas.vetclinic.catalog;
 
+import com.tomas.vetclinic.appointment.LineItemRepository;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
 import com.tomas.vetclinic.common.QuerySupport;
@@ -13,9 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ServiceItemService {
 
 	private final ServiceItemRepository repository;
+	private final LineItemRepository lineItemRepository;
 
-	public ServiceItemService(ServiceItemRepository repository) {
+	public ServiceItemService(ServiceItemRepository repository, LineItemRepository lineItemRepository) {
 		this.repository = repository;
+		this.lineItemRepository = lineItemRepository;
 	}
 
 	@Transactional
@@ -51,12 +54,15 @@ public class ServiceItemService {
 	}
 
 	/**
-	 * Hard-deletes a service. A service referenced by other records is rejected with 409 by the database
-	 * foreign key (flushed here so the conflict surfaces inside the request).
+	 * Hard-deletes a service. A service used by a line item is rejected with 409. The database foreign key is the
+	 * safety net (flushed here so a conflict surfaces inside the request).
 	 */
 	@Transactional
 	public void delete(Long id) {
 		ServiceItem item = find(id);
+		if (lineItemRepository.existsByServiceId(id)) {
+			throw new ConflictException("Service " + id + " is used by a line item and cannot be deleted");
+		}
 		repository.delete(item);
 		repository.flush();
 	}

@@ -1,5 +1,7 @@
 package com.tomas.vetclinic.catalog;
 
+import com.tomas.vetclinic.appointment.LineItemRepository;
+import com.tomas.vetclinic.appointment.PrescriptionRepository;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
 import com.tomas.vetclinic.common.QuerySupport;
@@ -13,9 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class MedicationService {
 
 	private final MedicationRepository repository;
+	private final LineItemRepository lineItemRepository;
+	private final PrescriptionRepository prescriptionRepository;
 
-	public MedicationService(MedicationRepository repository) {
+	public MedicationService(MedicationRepository repository, LineItemRepository lineItemRepository,
+			PrescriptionRepository prescriptionRepository) {
 		this.repository = repository;
+		this.lineItemRepository = lineItemRepository;
+		this.prescriptionRepository = prescriptionRepository;
 	}
 
 	@Transactional
@@ -53,12 +60,16 @@ public class MedicationService {
 	}
 
 	/**
-	 * Hard-deletes a medication. A medication referenced by other records is rejected with 409 by the
-	 * database foreign key (flushed here so the conflict surfaces inside the request).
+	 * Hard-deletes a medication. A medication used by a line item or a prescription is rejected with 409. The
+	 * database foreign key is the safety net (flushed here so a conflict surfaces inside the request).
 	 */
 	@Transactional
 	public void delete(Long id) {
 		Medication medication = find(id);
+		if (lineItemRepository.existsByMedicationId(id) || prescriptionRepository.existsByMedicationId(id)) {
+			throw new ConflictException(
+					"Medication " + id + " is used by a line item or prescription and cannot be deleted");
+		}
 		repository.delete(medication);
 		repository.flush();
 	}

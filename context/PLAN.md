@@ -260,7 +260,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 4, 5.1, 5.2, 5.7 (status changes), 6.2, 6.3, 6.5, 7 (transition endpoint), Acceptance 5, 6 (partially, completed in INC-13), 8 (status part)
 
 ### INC-12: Line items, prescriptions, total and balance
-- Status: pending
+- Status: completed
 - Goal: Let the assigned VET record services, medications and prescriptions, and keep total and balance consistent with an audit trail.
 - Depends on: INC-06, INC-11
 - Scope:

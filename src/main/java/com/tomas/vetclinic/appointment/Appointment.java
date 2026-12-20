@@ -2,13 +2,20 @@ package com.tomas.vetclinic.appointment;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
 
 import com.tomas.vetclinic.appointment.statemachine.Transition;
 import com.tomas.vetclinic.appointment.statemachine.TransitionKind;
+import com.tomas.vetclinic.catalog.Medication;
+import com.tomas.vetclinic.catalog.ServiceItem;
 import com.tomas.vetclinic.common.BaseEntity;
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.pet.Pet;
 
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -17,8 +24,12 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+
+import org.hibernate.annotations.BatchSize;
 
 /**
  * The visit of a pet to a vet. The aggregate root of the clinical and billing flow.
@@ -68,6 +79,16 @@ public class Appointment extends BaseEntity {
 	@Version
 	private Long version;
 
+	@OneToMany(mappedBy = "appointment", cascade = CascadeType.ALL, orphanRemoval = true)
+	@OrderBy("id")
+	@BatchSize(size = 50)
+	private List<LineItem> lineItems = new ArrayList<>();
+
+	@OneToMany(mappedBy = "appointment", cascade = CascadeType.ALL, orphanRemoval = true)
+	@OrderBy("id")
+	@BatchSize(size = 50)
+	private List<Prescription> prescriptions = new ArrayList<>();
+
 	protected Appointment() {
 	}
 
@@ -103,14 +124,51 @@ public class Appointment extends BaseEntity {
 		}
 	}
 
-	/** Placeholder until line items exist. */
-	public BigDecimal getTotal() {
-		return BigDecimal.ZERO.setScale(2);
+	/** Adds a line item for a service, priced with the current price of the service. */
+	public LineItem addServiceLineItem(ServiceItem service, int quantity, Employee performer) {
+		LineItem item = LineItem.ofService(this, service, quantity, performer);
+		lineItems.add(item);
+		return item;
 	}
 
-	/** Placeholder until line items and payments exist. */
+	/** Adds a line item for a medication, priced with the current sale price of the medication. */
+	public LineItem addMedicationLineItem(Medication medication, int quantity, Employee performer) {
+		LineItem item = LineItem.ofMedication(this, medication, quantity, performer);
+		lineItems.add(item);
+		return item;
+	}
+
+	public Optional<LineItem> findLineItem(Long itemId) {
+		return lineItems.stream().filter(item -> itemId.equals(item.getId())).findFirst();
+	}
+
+	public void removeLineItem(LineItem item) {
+		lineItems.remove(item);
+	}
+
+	public Prescription addPrescription(Medication medication, String dosage, String frequency, int courseDays) {
+		Prescription prescription = new Prescription(this, medication, dosage, frequency, courseDays);
+		prescriptions.add(prescription);
+		return prescription;
+	}
+
+	public Optional<Prescription> findPrescription(Long prescriptionId) {
+		return prescriptions.stream().filter(prescription -> prescriptionId.equals(prescription.getId())).findFirst();
+	}
+
+	public void removePrescription(Prescription prescription) {
+		prescriptions.remove(prescription);
+	}
+
+	/** The sum of quantity times unit price over all line items. Always computed, never stored. */
+	public BigDecimal getTotal() {
+		return lineItems.stream().map(LineItem::getLineTotal).reduce(BigDecimal.ZERO, BigDecimal::add)
+				.setScale(2);
+	}
+
+	/** The total minus the payments. There are no payments yet, so the balance equals the total. */
 	public BigDecimal getBalance() {
-		return BigDecimal.ZERO.setScale(2);
+		return getTotal();
 	}
 
 	public LocalDateTime getDateTime() {
@@ -155,5 +213,13 @@ public class Appointment extends BaseEntity {
 
 	public Long getVersion() {
 		return version;
+	}
+
+	public List<LineItem> getLineItems() {
+		return Collections.unmodifiableList(lineItems);
+	}
+
+	public List<Prescription> getPrescriptions() {
+		return Collections.unmodifiableList(prescriptions);
 	}
 }

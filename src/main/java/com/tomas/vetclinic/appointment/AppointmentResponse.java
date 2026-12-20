@@ -3,6 +3,7 @@ package com.tomas.vetclinic.appointment;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.pet.Pet;
@@ -22,6 +23,8 @@ public record AppointmentResponse(
 		String cancellationReason,
 		BigDecimal total,
 		BigDecimal balance,
+		List<LineItemResponse> lineItems,
+		List<PrescriptionResponse> prescriptions,
 		Instant createdAt) {
 
 	public record PetSummary(Long id, String name, Species species, Long ownerId) {
@@ -43,6 +46,9 @@ public record AppointmentResponse(
 				PetSummary.from(appointment.getPet()), VetSummary.from(appointment.getVet()),
 				appointment.getResponsibleAdmin().getId(), appointment.getComplaint(), appointment.getAnamnesis(),
 				appointment.getDiagnosis(), appointment.getExaminationNotes(), appointment.getCancellationReason(),
-				appointment.getTotal(), appointment.getBalance(), appointment.getCreatedAt());
+				appointment.getTotal(), appointment.getBalance(),
+				appointment.getLineItems().stream().map(LineItemResponse::from).toList(),
+				appointment.getPrescriptions().stream().map(PrescriptionResponse::from).toList(),
+				appointment.getCreatedAt());
 	}
 }

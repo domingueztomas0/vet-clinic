@@ -285,3 +285,39 @@ One entry per increment, appended by the implementation agent after each run.
   - A deterministic optimistic-lock conflict inside one request is not practical to force over MockMvc, so it is covered by the handler mapping test plus the two-thread race test (the second request gets either the invalid-transition 409 or the lock 409).
   - The transition endpoint is `hasAnyRole('ADMIN', 'VET')`. Clinical notes are not an audit event (Assumption 13).
 - Blockers: none
+
+## INC-12: Line items, prescriptions, total and balance
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: LineItem, Prescription, LineItemRepository, PrescriptionRepository, LineItemRequest, PrescriptionRequest, LineItemResponse, PrescriptionResponse, AppointmentItemService, AppointmentItemController (all new)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (line item and prescription collections, add/remove/find methods, real `getTotal()` and `getBalance()`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentRepository.java (`findForUpdateById` with forced version increment)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentResponse.java (`lineItems` and `prescriptions`)
+  - src/main/java/com/tomas/vetclinic/catalog/ServiceItemService.java, MedicationService.java (explicit reference check on delete)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentItemIntegrationTest.java (new)
+  - context/PLAN.md (INC-12 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentItemIntegrationTest`: 28 tests, 0 failures (run twice). `./mvnw verify`: 338 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Service item (50.00 x 2) and medication (10.00 x 3) give total 130.00 and balance 130.00 in the response and on a fresh GET (evidence: totalAndBalanceAre130AfterAddingAServiceAndAMedicationInTheResponseAndOnAFreshGet)
+  - [x] Unit price is copied: after the service price changes to 80.00 the existing item keeps 50.00 and the total is unchanged, a new item uses 80.00 (evidence: unitPriceIsCopiedSoLaterPriceChangesAffectOnlyNewItems)
+  - [x] Removing an item recalculates the total, and each add and remove creates exactly one audit row whose old and new values match the totals (evidence: removingAnItemRecalculatesTheTotalAndEachChangeWritesExactlyOneMatchingAuditRow)
+  - [x] BOOKED, READY, PAID, CLOSED, CANCELLED return 409 for adding line items and prescriptions with no audit row; CHECKED_IN, IN_PROGRESS, ON_HOLD succeed (evidence: lineItemsAndPrescriptionsAreAcceptedOnlyInCheckedInInProgressAndOnHold, parameterized over all 8 statuses; removal in a non-editable status: returns409WhenRemovingItemsAndPrescriptionsInANonEditableStatusAndKeepsThemWithNoAuditRow)
+  - [x] Both or neither of `serviceId` and `medicationId` gives 400, quantity 0 gives 400 (evidence: returns400WhenBothOrNeitherOfServiceIdAndMedicationIdAreGivenOrQuantityIsInvalid; prescription validation: returns400ForAnInvalidPrescriptionBody)
+  - [x] Another VET and the ADMIN get 403 on all four endpoints, no token gets 401 (evidence: returns403ForAnotherVetAndForTheAdminOnEveryItemEndpointAndLeavesNothingChanged, returns401WithoutToken)
+  - [x] Deleting a service used by a line item returns 409 (also a medication used by a line item or a prescription, and deletion works again after the item is removed) (evidence: returns409WhenDeletingAServiceOrMedicationUsedByALineItemOrPrescription, serviceAndMedicationCanBeDeletedAgainAfterTheirLineItemsAreRemoved)
+  - [x] A prescription is created and removed and appears in the appointment response, with no audit row (evidence: prescriptionIsCreatedAppearsInTheAppointmentResponseAndIsRemovedWithoutAuditRows)
+  - [x] An item or prescription id of another appointment returns 404 (evidence: returns404WhenTheItemOrPrescriptionBelongsToAnotherAppointment; unknown service, medication, appointment and performer: returns404ForUnknownServiceMedicationAppointmentAndPerformer)
+  - [x] Exactly-one-target rule also enforced by the database (evidence: databaseRejectsALineItemWithBothOrNeitherOfServiceAndMedication)
+  - [x] ./mvnw verify passes (evidence: 338 tests, 0 failures)
+- Decisions:
+  - `LineItem` (table `line_items`) and `Prescription` (table `prescriptions`) live in the `appointment` package and are mapped as cascading, orphan-removing, `@OrderBy("id")`, `@BatchSize(50)` collections of `Appointment`. The DB check constraint is declared with the JPA `@Table(check = @CheckConstraint(...))` (portable SQL, no deprecated Hibernate `@Check`).
+  - Total and balance are computed from the collection, never stored: `total = sum(quantity * unitPrice)` at scale 2. `getBalance()` currently returns the total (there are no payments yet); INC-13 must subtract the payments there. The existing `AppointmentPaidGuardIntegrationTest` (which stubs `getBalance()`) still passes unchanged.
+  - Endpoints live in a new `AppointmentItemController` / `AppointmentItemService` (to keep `AppointmentService` small), class-level `@PreAuthorize("hasRole('VET')")`: an ADMIN gets 403, and a VET who is not assigned gets 403 from the service. POST returns 201 and DELETE returns 200, both with the updated `AppointmentResponse` (items, prescriptions, total, balance). There is no per-item GET.
+  - Check order: appointment 404, assigned vet 403, then for removals the item 404, then the editable-status 409 (via `AppointmentStateMachine.isEditable`). For adds: 403, 409 (status), then performer, service or medication lookups (404 or 400).
+  - Concurrency: the appointment is loaded with `findForUpdateById` (`LockModeType.OPTIMISTIC_FORCE_INCREMENT`, no fetch joins, so the lock applies only to the appointment). Changing the child collections would otherwise not bump the `@Version`. Two concurrent changes now conflict on commit and the loser gets 409 through the existing optimistic-lock handler, with its audit row rolled back (evidence: concurrentAddsNeverLoseAnItemOrItsAuditRow, which accepts any mix of 201 and 409 and checks that rows, audit rows and the last audited total agree).
+  - Audit entries use entityType `APPOINTMENT`, actions `LINE_ITEM_ADDED` and `LINE_ITEM_REMOVED`, and the format `total=130.00; balance=130.00` for old and new values (Assumption 13). They are written after a flush, in the same transaction.
+  - Request rules: `quantity` is required and at least 1 (no upper bound); `serviceId` xor `medicationId` is an `@AssertTrue` (the 400 detail field is `exactlyOneTargetGiven`); `performerId` defaults to the acting VET, an unknown employee is 404 and an inactive one is 400 (the same convention as the appointment vet). Prescription: `medicationId` required, `dosage` and `frequency` not blank (max 255, trimmed), `courseDays` at least 1.
+  - The service and medication delete guards now check `LineItemRepository.existsByServiceId`, `existsByMedicationId` and `PrescriptionRepository.existsByMedicationId` and return 409 with a clear message. This makes the `catalog` package depend on repositories of the `appointment` package (a package cycle, no bean cycle). The DB foreign key remains the safety net.
+  - `AppointmentResponse` gained `lineItems` (id, serviceId, medicationId, name, quantity, unitPrice, lineTotal, performerId) and `prescriptions` (id, medicationId, medicationName, dosage, frequency, courseDays). The name is the current catalog name, not a snapshot. Appointment lists include these too (lazy loading in batches of 50).
+  - Test phone numbers for the new class start at 940_000_000 to avoid clashing with other classes sharing the H2 database.
+- Blockers: none

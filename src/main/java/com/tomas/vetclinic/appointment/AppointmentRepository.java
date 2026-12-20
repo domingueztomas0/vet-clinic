@@ -3,9 +3,12 @@ package com.tomas.vetclinic.appointment;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -17,6 +20,15 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 			where a.id = :id
 			""")
 	Optional<Appointment> findDetailedById(@Param("id") Long id);
+
+	/**
+	 * Loads the appointment for a change of its line items or prescriptions. The forced version increment makes two
+	 * concurrent changes of the same appointment conflict (the second one fails with an optimistic lock error), so
+	 * the total and its audit entries cannot be lost or mixed up.
+	 */
+	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
+	@Query("select a from Appointment a where a.id = :id")
+	Optional<Appointment> findForUpdateById(@Param("id") Long id);
 
 	@Query(value = """
 			select a from Appointment a
