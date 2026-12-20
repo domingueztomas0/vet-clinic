@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -89,6 +90,11 @@ public class Appointment extends BaseEntity {
 	@BatchSize(size = 50)
 	private List<Prescription> prescriptions = new ArrayList<>();
 
+	@OneToMany(mappedBy = "appointment", cascade = CascadeType.PERSIST)
+	@OrderBy("id")
+	@BatchSize(size = 50)
+	private List<Payment> payments = new ArrayList<>();
+
 	protected Appointment() {
 	}
 
@@ -166,9 +172,21 @@ public class Appointment extends BaseEntity {
 				.setScale(2);
 	}
 
-	/** The total minus the payments. There are no payments yet, so the balance equals the total. */
+	/** Registers a payment. The caller has already checked the status and that the amount fits the balance. */
+	public Payment addPayment(BigDecimal amount, LocalDate date) {
+		Payment payment = new Payment(this, amount, date);
+		payments.add(payment);
+		return payment;
+	}
+
+	/** The sum of all payments. Always computed, never stored. */
+	public BigDecimal getPaid() {
+		return payments.stream().map(Payment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2);
+	}
+
+	/** The total minus the sum of the payments. Always computed, never stored. */
 	public BigDecimal getBalance() {
-		return getTotal();
+		return getTotal().subtract(getPaid());
 	}
 
 	public LocalDateTime getDateTime() {
@@ -221,5 +239,9 @@ public class Appointment extends BaseEntity {
 
 	public List<Prescription> getPrescriptions() {
 		return Collections.unmodifiableList(prescriptions);
+	}
+
+	public List<Payment> getPayments() {
+		return Collections.unmodifiableList(payments);
 	}
 }

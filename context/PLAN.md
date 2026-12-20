@@ -289,7 +289,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (LineItem, Prescription), 5.3, 5.5, 5.6, 5.7 (total changes), 5.10, 6.3, 7 (line items and prescriptions), Acceptance 7, 8 (line item part), 10 (modify side)
 
 ### INC-13: Payments and the PAID guard
-- Status: pending
+- Status: completed
 - Goal: Register payments against the balance and enforce the zero-balance rule end to end.
 - Depends on: INC-12
 - Scope:

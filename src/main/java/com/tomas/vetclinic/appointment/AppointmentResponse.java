@@ -25,6 +25,7 @@ public record AppointmentResponse(
 		BigDecimal balance,
 		List<LineItemResponse> lineItems,
 		List<PrescriptionResponse> prescriptions,
+		List<PaymentResponse> payments,
 		Instant createdAt) {
 
 	public record PetSummary(Long id, String name, Species species, Long ownerId) {
@@ -49,6 +50,7 @@ public record AppointmentResponse(
 				appointment.getTotal(), appointment.getBalance(),
 				appointment.getLineItems().stream().map(LineItemResponse::from).toList(),
 				appointment.getPrescriptions().stream().map(PrescriptionResponse::from).toList(),
+				appointment.getPayments().stream().map(PaymentResponse::from).toList(),
 				appointment.getCreatedAt());
 	}
 }

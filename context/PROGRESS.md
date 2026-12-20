@@ -321,3 +321,34 @@ One entry per increment, appended by the implementation agent after each run.
   - `AppointmentResponse` gained `lineItems` (id, serviceId, medicationId, name, quantity, unitPrice, lineTotal, performerId) and `prescriptions` (id, medicationId, medicationName, dosage, frequency, courseDays). The name is the current catalog name, not a snapshot. Appointment lists include these too (lazy loading in batches of 50).
   - Test phone numbers for the new class start at 940_000_000 to avoid clashing with other classes sharing the H2 database.
 - Blockers: none
+
+## INC-13: Payments and the PAID guard
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/: Payment, PaymentRequest, PaymentResponse, AppointmentPaymentService, AppointmentPaymentController, AmountsAudit (all new)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (`payments` collection, `addPayment`, `getPaid`, `getBalance` now subtracts the payments, `getPayments`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentResponse.java (`payments`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentItemService.java (uses the shared `AmountsAudit` formatter)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentPaymentIntegrationTest.java (new)
+  - context/PLAN.md (INC-13 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentPaymentIntegrationTest`: 19 tests, 0 failures. The concurrency test was also run 3 more times alone with no failures. `./mvnw verify`: 357 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Total 130.00: payment 100.00 gives balance 30.00, 30.01 returns 409, 30.00 gives balance 0.00, each payment writes exactly one audit row with the acting employee (evidence: paymentsReduceTheBalanceAndAnOverpaymentReturns409)
+  - [x] Amount 0 or negative returns 400 (also missing and more than 2 decimals) (evidence: returns400ForAZeroNegativeMissingOrTooPreciseAmount); a payment in IN_PROGRESS or PAID returns 409 (evidence: paymentsAreAcceptedOnlyInReady, parameterized over all 8 statuses)
+  - [x] READY to PAID with balance 30.00 returns 409 and stays READY; after paying in full PAID returns 200 and PAID to CLOSED returns 200 (evidence: returns409WhenMovingToPaidWithARealOutstandingBalanceThenPaidAndClosedAfterPayingInFull)
+  - [x] A VET gets 403 on POST payments, no token gets 401 (evidence: returns403ForAnyVetOnPostAndReturns401WithoutToken)
+  - [x] Invariant: total and balance in the response equal values computed from the line-item and payment rows after a mixed sequence of adds, removes, payments and a rollback (evidence: totalAndBalanceMatchValuesComputedFromTheRowsAfterAMixedSequenceOfAddsRemovesAndPayments)
+  - [x] ADMIN rollback PAID to READY keeps the payments, balance stays 0 (evidence: anAdminRollbackFromPaidToReadyKeepsThePaymentsAndTheBalanceStaysZero)
+  - [x] Concurrent payments cannot exceed the balance (evidence: concurrentPaymentsOfTheWholeBalanceAcceptExactlyOneAndWriteOneAuditRow: 4 parallel payments of the full balance, exactly one 201, one payment row, one audit row)
+  - [x] GET payments for ADMIN or the assigned VET, 403 for another VET, 404 for unknown appointment; payments embedded in the response with the date from the Clock (evidence: paymentsAreListedAndEmbeddedWithTheAmountAndTheRegistrationDateFromTheClock, returns403ForAnotherVetOnTheListAnd404ForAnUnknownAppointment)
+  - [x] Payments are never edited or deleted, and the DB rejects a non-positive amount (evidence: paymentsAreNeverEditedOrDeletedThroughTheApi, databaseRejectsAPaymentThatIsNotPositive)
+  - [x] ./mvnw verify passes (evidence: 357 tests, 0 failures)
+- Decisions:
+  - `Payment` (table `payments`, columns `amount` precision 12 scale 2 and `payment_date`, DB check `amount > 0`) lives in the `appointment` package. It has no setters, and `Appointment.payments` cascades only PERSIST with no orphan removal, so the code cannot edit or delete a payment. The date is `LocalDate.now(clock)` from the injectable `Clock` bean (UTC).
+  - `POST /api/appointments/{id}/payments` returns 201 with the updated `AppointmentResponse` (same convention as line items), including the `payments` list. `GET` returns a plain list of `PaymentResponse` (id, amount, date, createdAt), oldest first, not paginated. The POST is `hasRole('ADMIN')`. The GET is ADMIN or the assigned VET (another VET gets 403).
+  - Request amount: `@NotNull`, greater than 0 and at most 2 decimals (`@Digits(10, 2)`), so 0, negative and 10.001 give 400. Check order in the service: validation 400, appointment 404, status via `AppointmentStateMachine.canAcceptPayments` 409, amount above balance 409. A payment on an appointment with a zero balance is always 409.
+  - Concurrency reuses `AppointmentRepository.findForUpdateById` (`OPTIMISTIC_FORCE_INCREMENT`, from INC-12): the loser of two concurrent payments fails on commit with an optimistic-lock error, mapped to 409 by the existing handler, and its audit row is rolled back with it. A concurrent status transition also conflicts through the `@Version`.
+  - Audit entry: action `PAYMENT_REGISTERED`, entity `APPOINTMENT`, values in the same `total=...; balance=...` format as line items (shared by the new package-private `AmountsAudit`), so the old and new balance are both recorded.
+  - `Appointment.getBalance()` is `total - sum(payments)`, computed and never stored. The READY to PAID guard already read `getBalance()`, so no state machine or transition code changed. Known edge: after an ADMIN rollback READY to IN_PROGRESS (payments are kept, Assumption 10), the vet could remove line items so the balance becomes negative. It is then not zero, so PAID stays blocked until items are added, and no payment is accepted (any amount exceeds a negative balance). The plan defines no other rule for this case.
+  - The class comment of `AppointmentPaidGuardIntegrationTest` (simulated balance) was left unchanged. The real-payment path is now covered by the new test class. Test phone numbers for the new class start at 960_000_000.
+- Blockers: none

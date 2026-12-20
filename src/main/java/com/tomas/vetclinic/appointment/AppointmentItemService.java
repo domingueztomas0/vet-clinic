@@ -144,7 +144,6 @@ public class AppointmentItemService {
 	}
 
 	private static String describeAmounts(Appointment appointment) {
-		return "total=" + appointment.getTotal().toPlainString() + "; balance="
-				+ appointment.getBalance().toPlainString();
+		return AmountsAudit.describe(appointment);
 	}
 }
