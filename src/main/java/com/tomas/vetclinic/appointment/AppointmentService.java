@@ -3,6 +3,11 @@ package com.tomas.vetclinic.appointment;
 import java.time.LocalDateTime;
 
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
+import com.tomas.vetclinic.appointment.statemachine.Transition;
+import com.tomas.vetclinic.appointment.statemachine.TransitionContext;
+import com.tomas.vetclinic.appointment.statemachine.TransitionKind;
+import com.tomas.vetclinic.audit.AuditAction;
+import com.tomas.vetclinic.audit.AuditService;
 import com.tomas.vetclinic.common.BadRequestException;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
@@ -22,19 +27,24 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AppointmentService {
 
+	static final String AUDIT_ENTITY_TYPE = "APPOINTMENT";
+
 	private final AppointmentRepository appointmentRepository;
 	private final PetRepository petRepository;
 	private final EmployeeRepository employeeRepository;
 	private final CurrentUser currentUser;
 	private final AppointmentStateMachine stateMachine;
+	private final AuditService auditService;
 
 	public AppointmentService(AppointmentRepository appointmentRepository, PetRepository petRepository,
-			EmployeeRepository employeeRepository, CurrentUser currentUser, AppointmentStateMachine stateMachine) {
+			EmployeeRepository employeeRepository, CurrentUser currentUser, AppointmentStateMachine stateMachine,
+			AuditService auditService) {
 		this.appointmentRepository = appointmentRepository;
 		this.petRepository = petRepository;
 		this.employeeRepository = employeeRepository;
 		this.currentUser = currentUser;
 		this.stateMachine = stateMachine;
+		this.auditService = auditService;
 	}
 
 	@Transactional
@@ -91,6 +101,37 @@ public class AppointmentService {
 		appointment.updateClinicalNotes(request.anamnesis(), request.diagnosis(), request.examinationNotes());
 		appointmentRepository.flush();
 		return AppointmentResponse.from(appointment);
+	}
+
+	/**
+	 * Moves the appointment to the requested status. A vet who is not assigned gets 403 before anything else. The
+	 * state machine decides the rest. The status change and its single audit entry are written in this transaction,
+	 * so a rejected transition leaves neither.
+	 */
+	@Transactional
+	public AppointmentResponse transition(Long id, TransitionRequest request) {
+		Appointment appointment = findDetailed(id);
+		checkCanRead(appointment);
+
+		String reason = normalize(request.reason());
+		AppointmentStatus current = appointment.getStatus();
+		Pet pet = appointment.getPet();
+		TransitionContext context = new TransitionContext(currentUser.role(), currentUser.id(),
+				appointment.getVet().getId(), reason, appointment.getDiagnosis(), appointment.getBalance(),
+				!pet.isDeleted(), !pet.getOwner().isDeleted());
+		Transition transition = stateMachine.decide(current, request.targetStatus(), context);
+
+		appointment.applyTransition(transition, reason);
+		appointmentRepository.flush();
+		auditService.record(AUDIT_ENTITY_TYPE, appointment.getId(),
+				transition.kind() == TransitionKind.ROLLBACK ? AuditAction.STATUS_ROLLBACK : AuditAction.STATUS_CHANGE,
+				"status=" + transition.from(),
+				"status=" + transition.to() + (reason == null ? "" : "; reason=" + reason));
+		return AppointmentResponse.from(appointment);
+	}
+
+	private static String normalize(String reason) {
+		return reason == null || reason.isBlank() ? null : reason.trim();
 	}
 
 	private Appointment findDetailed(Long id) {

@@ -240,7 +240,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 4 (all edges), 5.1, 5.2, 5.5 (status set), 8 (state machine unit tests for every allowed and forbidden transition), Acceptance 5 (logic), 6 (logic)
 
 ### INC-11: Transition endpoint, audit and rollback wiring
-- Status: pending
+- Status: completed
 - Goal: Expose the state machine over HTTP, apply status changes atomically with their audit entries, and enforce 409 behavior.
 - Depends on: INC-10
 - Scope:

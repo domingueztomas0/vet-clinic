@@ -56,6 +56,12 @@ public class AppointmentController {
 		return appointmentService.list(from, to, vetId, petId, status, pageable);
 	}
 
+	@PostMapping("/{id}/transitions")
+	@PreAuthorize("hasAnyRole('ADMIN', 'VET')")
+	public AppointmentResponse transition(@PathVariable Long id, @Valid @RequestBody TransitionRequest request) {
+		return appointmentService.transition(id, request);
+	}
+
 	@PatchMapping("/{id}/clinical-notes")
 	@PreAuthorize("hasRole('VET')")
 	public AppointmentResponse updateClinicalNotes(@PathVariable Long id,

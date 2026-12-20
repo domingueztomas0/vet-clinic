@@ -122,6 +122,13 @@ class ErrorHandlingIntegrationTest {
 	}
 
 	@Test
+	void returns409ForOptimisticLockConflictWithoutLeakingEntityDetails() throws Exception {
+		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/optimistic-lock"))), 409, "Conflict",
+				"/test-errors/optimistic-lock")
+				.andExpect(content().string(not(containsString("SecretEntity"))));
+	}
+
+	@Test
 	void returns500WithoutStackTraceForUnexpectedException() throws Exception {
 		assertErrorShape(mockMvc.perform(authenticated(get("/test-errors/unexpected"))), 500,
 				"Internal Server Error", "/test-errors/unexpected")

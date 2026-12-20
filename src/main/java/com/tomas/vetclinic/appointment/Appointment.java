@@ -3,6 +3,8 @@ package com.tomas.vetclinic.appointment;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import com.tomas.vetclinic.appointment.statemachine.Transition;
+import com.tomas.vetclinic.appointment.statemachine.TransitionKind;
 import com.tomas.vetclinic.common.BaseEntity;
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.pet.Pet;
@@ -87,6 +89,17 @@ public class Appointment extends BaseEntity {
 		}
 		if (examinationNotes != null) {
 			this.examinationNotes = examinationNotes;
+		}
+	}
+
+	/**
+	 * Applies a status change that the state machine has already accepted. The reason is stored only for a
+	 * cancellation.
+	 */
+	public void applyTransition(Transition transition, String reason) {
+		this.status = transition.to();
+		if (transition.kind() == TransitionKind.CANCEL) {
+			this.cancellationReason = reason;
 		}
 	}
 

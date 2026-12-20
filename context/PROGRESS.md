@@ -253,3 +253,35 @@ One entry per increment, appended by the implementation agent after each run.
   - `ZERO_BALANCE` uses `compareTo(BigDecimal.ZERO) == 0`, so 0, 0.0 and 0.00 pass.
   - The state machine only decides; storing the status and the audit entry come in INC-11.
 - Blockers: none
+
+## INC-11: Transition endpoint, audit and rollback wiring
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/TransitionRequest.java (new)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentController.java (`POST /{id}/transitions`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentService.java (`transition`, `AuditService` injected)
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java (`applyTransition`)
+  - src/main/java/com/tomas/vetclinic/common/GlobalExceptionHandler.java (`OptimisticLockingFailureException` to 409)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentTransitionIntegrationTest.java, AppointmentPaidGuardIntegrationTest.java (new)
+  - src/test/java/com/tomas/vetclinic/common/ErrorTestController.java, ErrorHandlingIntegrationTest.java (optimistic-lock case)
+  - context/PLAN.md (INC-11 status only)
+- Tests run: `./mvnw test -Dtest=AppointmentTransitionIntegrationTest,AppointmentPaidGuardIntegrationTest,ErrorHandlingIntegrationTest`: 36 tests, 0 failures after fixing a test setup problem (see Decisions). `./mvnw verify`: 310 tests, 0 failures, BUILD SUCCESS. The concurrency test was also run 3 more times alone with no failures.
+- Completion criteria:
+  - [x] Full happy path with the right role per step, exactly 7 audit rows, none for creation, employee id asserted on each (evidence: AppointmentTransitionIntegrationTest.fullHappyPathSucceedsWithTheRightRoleAndWritesExactlyOneAuditRowPerStep)
+  - [x] CANCELLED from BOOKED and CHECKED_IN with a reason, reason stored in `cancellationReason`; 409 without a reason (evidence: cancelsFromBookedAndCheckedInWithAReasonAndStoresIt, returns409WhenCancellingWithoutAReason)
+  - [x] VET BOOKED to CHECKED_IN and ADMIN CHECKED_IN to IN_PROGRESS give 409; another VET gets 403; status unchanged and no audit row in each case (evidence: returns409ForAVetCheckingInAndAnAdminStartingTheVisit, returns403ForAnotherVetOnEveryTransitionAndLeavesStatusAndAuditUntouched, returns409ForTheAssignedVetOnAnAdminOnlyEdge)
+  - [x] Empty diagnosis to READY gives 409; soft-deleted pet (and owner) on check-in gives 409 (evidence: returns409WhenMovingToReadyWithAnEmptyOrBlankDiagnosis, returns409WhenCheckingInASoftDeletedPet, returns409WhenCheckingInAPetOfASoftDeletedOwner; also returns409WhenPuttingOnHoldWithoutAReason)
+  - [x] READY to PAID with a non-zero balance gives 409 and READY stays (evidence: AppointmentPaidGuardIntegrationTest.returns409WhenMovingToPaidWithANonZeroBalanceAndKeepsStatusReady, returns409ForAPennyOfBalanceInEitherDirection; zero balance succeeds in movesToPaidWhenTheBalanceIsZero)
+  - [x] ADMIN rollback READY to IN_PROGRESS with a reason gives 200 and one `STATUS_ROLLBACK` row; 409 without a reason; VET rollback gives 409; rollback or any move out of CLOSED or CANCELLED gives 409 (evidence: adminRollbackFromReadyToInProgressWithAReasonWritesOneRollbackAuditRow, returns409WhenAnAdminRollsBackWithoutAReason, returns409WhenTheAssignedVetAttemptsARollback, returns409WhenRollingBackOrMovingOutOfATerminalStatus)
+  - [x] Optimistic-lock conflict returns 409 (evidence: ErrorHandlingIntegrationTest.returns409ForOptimisticLockConflictWithoutLeakingEntityDetails for the mapping; twoConcurrentIdenticalTransitionsAcceptExactlyOneAndWriteOneAuditRow for two real concurrent requests: one 200, one 409, one audit row)
+  - [x] Response is the updated `AppointmentResponse`; 401 without token, 400 for a missing or unknown target, 404 for an unknown appointment (evidence: returns401WithoutTokenAnd400ForMissingOrUnknownTargetAnd404ForUnknownAppointment, jsonPath assertions in the happy path)
+  - [x] ./mvnw verify passes (evidence: 310 tests, 0 failures)
+- Decisions:
+  - Request body `{targetStatus, reason}`: `targetStatus` is required, `reason` is optional with max 500 characters. A blank reason is treated as absent, and a given reason is trimmed before it reaches the state machine and the audit entry.
+  - Order in `AppointmentService.transition`: load, VET-ownership check (403, same rule as reads), build the `TransitionContext` (balance from `Appointment.getBalance()`, pet and owner active flags, actor from `CurrentUser`), `decide`, apply, `flush`, then `AuditService.record`. The flush forces an optimistic-lock failure before the audit row is written, and both are in one transaction, so a rejected or conflicting transition leaves no status change and no audit row.
+  - Audit format: entityType `APPOINTMENT`, action `STATUS_ROLLBACK` for a ROLLBACK transition and `STATUS_CHANGE` for FORWARD and CANCEL. `oldValue` is `status=<FROM>` and `newValue` is `status=<TO>` plus `; reason=<reason>` when a reason was given (at most about 520 characters, within the 1000 column).
+  - Concurrency uses the existing `@Version` field (no explicit lock). `GlobalExceptionHandler` now maps `OptimisticLockingFailureException` to 409 with a generic message; before this it would have fallen into the 500 catch-all.
+  - Because line items and payments do not exist yet, the non-zero balance is simulated in `AppointmentPaidGuardIntegrationTest` with a `@MockitoSpyBean` on `AppointmentRepository` that returns a Mockito spy of the appointment with `getBalance()` stubbed. The entity is loaded inside a `TransactionTemplate` so its lazy owner is initialized. This test lives in its own class because the spy bean gives it its own Spring context. INC-13 should cover the same guard with real payments.
+  - A deterministic optimistic-lock conflict inside one request is not practical to force over MockMvc, so it is covered by the handler mapping test plus the two-thread race test (the second request gets either the invalid-transition 409 or the lock 409).
+  - The transition endpoint is `hasAnyRole('ADMIN', 'VET')`. Clinical notes are not an audit event (Assumption 13).
+- Blockers: none

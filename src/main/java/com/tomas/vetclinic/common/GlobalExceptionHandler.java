@@ -9,6 +9,7 @@ import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -83,6 +84,13 @@ public class GlobalExceptionHandler {
 	ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
 			HttpServletRequest request) {
 		return build(HttpStatus.CONFLICT, "The request violates a data integrity constraint", request, List.of());
+	}
+
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	ResponseEntity<ErrorResponse> handleOptimisticLock(OptimisticLockingFailureException ex,
+			HttpServletRequest request) {
+		return build(HttpStatus.CONFLICT, "The resource was modified by another request, please retry", request,
+				List.of());
 	}
 
 	@ExceptionHandler(AuthenticationException.class)

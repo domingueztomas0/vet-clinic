@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,6 +51,11 @@ class ErrorTestController {
 	@GetMapping("/data-integrity")
 	String dataIntegrity() {
 		throw new DataIntegrityViolationException("could not execute statement; constraint [UK_SECRET_NAME]");
+	}
+
+	@GetMapping("/optimistic-lock")
+	String optimisticLock() {
+		throw new ObjectOptimisticLockingFailureException("SecretEntity", 7L);
 	}
 
 	@GetMapping("/constraint-violation")
