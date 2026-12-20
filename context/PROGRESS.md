@@ -352,3 +352,27 @@ One entry per increment, appended by the implementation agent after each run.
   - `Appointment.getBalance()` is `total - sum(payments)`, computed and never stored. The READY to PAID guard already read `getBalance()`, so no state machine or transition code changed. Known edge: after an ADMIN rollback READY to IN_PROGRESS (payments are kept, Assumption 10), the vet could remove line items so the balance becomes negative. It is then not zero, so PAID stays blocked until items are added, and no payment is accepted (any amount exceeds a negative balance). The plan defines no other rule for this case.
   - The class comment of `AppointmentPaidGuardIntegrationTest` (simulated balance) was left unchanged. The real-payment path is now covered by the new test class. Test phone numbers for the new class start at 960_000_000.
 - Blockers: none
+
+## INC-14: Owner soft-delete guard and pet history
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/owner/OwnerService.java (rule 9 guard in `softDelete`)
+  - src/main/java/com/tomas/vetclinic/appointment/AppointmentRepository.java (`existsOpenForOwner`, `findHistory`)
+  - src/main/java/com/tomas/vetclinic/appointment/PetHistoryService.java, PetHistoryController.java (new)
+  - src/test/java/com/tomas/vetclinic/appointment/PetHistoryIntegrationTest.java (new)
+  - context/PLAN.md (INC-14 status only)
+- Tests run: `./mvnw test -Dtest=PetHistoryIntegrationTest`: 13 tests, 0 failures. `./mvnw verify`: 370 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Owner delete returns 409 and the owner stays active for BOOKED, CHECKED_IN, IN_PROGRESS, ON_HOLD, READY, PAID (evidence: returns409WhenDeletingAnOwnerWhoseAppointmentIsNotClosedOrCancelled, parameterized; also returns409WhenAnyOfSeveralPetsHasAnOpenAppointmentEvenIfOthersAreClosed)
+  - [x] Owner with only CLOSED or CANCELLED appointments, or none, returns 204 (evidence: keepsHistoryAndAppointmentsVisibleAfterAnOwnerWithOnlyClosedAndCancelledAppointmentsIsDeleted, returns204WhenDeletingAnOwnerWithoutPetsOrWithoutAppointments)
+  - [x] After that, owner and pets are absent from owners list, pets list and search; history still returns diagnoses and prescriptions; appointment GET returns 200 with pet and owner populated (evidence: keepsHistoryAndAppointmentsVisibleAfterAnOwnerWith...IsDeleted)
+  - [x] A soft-deleted pet still shows in the history and the appointment list (evidence: aPetSoftDeletedDirectlyStillShowsInTheHistoryAndInTheAppointmentList)
+  - [x] A VET sees only their own appointments in the history (evidence: aVetSeesOnlyTheirOwnAppointmentsOfThePetInTheHistory)
+  - [x] Also covered: newest first and pagination (listsTheHistoryNewestFirstAndPaginated), unknown pet 404 and no token 401 (returns404ForAnUnknownPetAnd401WithoutToken)
+  - [x] ./mvnw verify passes (evidence: 370 tests, 0 failures)
+- Decisions:
+  - The guard is a JPQL `existsOpenForOwner(ownerId, closedStatuses)` on `AppointmentRepository`; `OwnerService` now depends on it (owner package depends on appointment repository, no bean cycle). The 409 is checked after the owner 404.
+  - The history endpoint lives in the `appointment` package (`PetHistoryController`/`PetHistoryService`) and returns `Page<AppointmentResponse>` (already has diagnosis, anamnesis, line items, prescriptions, payments). The order is fixed to date and time descending, then id descending; a client `sort` parameter is ignored. Pet existence uses `existsById`, so soft-deleted pets work. For a VET the query filters on their own id, so another vet's appointments are never returned (empty page, Assumption 9).
+  - Pet soft delete is unchanged (no guard), per the plan.
+  - Test phone numbers for the new class start at 970_000_000.
+- Blockers: none

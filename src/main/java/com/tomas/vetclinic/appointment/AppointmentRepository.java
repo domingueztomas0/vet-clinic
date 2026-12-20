@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
@@ -29,6 +30,26 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select a from Appointment a where a.id = :id")
 	Optional<Appointment> findForUpdateById(@Param("id") Long id);
+
+	/** True when any pet of the owner has an appointment whose status is not one of the given closed statuses. */
+	@Query("""
+			select count(a) > 0 from Appointment a
+			where a.pet.owner.id = :ownerId and a.status not in :closedStatuses
+			""")
+	boolean existsOpenForOwner(@Param("ownerId") Long ownerId,
+			@Param("closedStatuses") Collection<AppointmentStatus> closedStatuses);
+
+	/** The appointments of a pet, newest first. A null vet id means all vets. */
+	@Query(value = """
+			select a from Appointment a
+			join fetch a.pet join fetch a.vet join fetch a.responsibleAdmin
+			where a.pet.id = :petId and (:vetId is null or a.vet.id = :vetId)
+			order by a.dateTime desc, a.id desc
+			""", countQuery = """
+			select count(a) from Appointment a
+			where a.pet.id = :petId and (:vetId is null or a.vet.id = :vetId)
+			""")
+	Page<Appointment> findHistory(@Param("petId") Long petId, @Param("vetId") Long vetId, Pageable pageable);
 
 	@Query(value = """
 			select a from Appointment a

@@ -1,7 +1,11 @@
 package com.tomas.vetclinic.owner;
 
 import java.time.Clock;
+import java.util.EnumSet;
+import java.util.Set;
 
+import com.tomas.vetclinic.appointment.AppointmentRepository;
+import com.tomas.vetclinic.appointment.AppointmentStatus;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
 
@@ -13,11 +17,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OwnerService {
 
+	private static final Set<AppointmentStatus> FINISHED_STATUSES = EnumSet.of(AppointmentStatus.CLOSED,
+			AppointmentStatus.CANCELLED);
+
 	private final OwnerRepository ownerRepository;
+	private final AppointmentRepository appointmentRepository;
 	private final Clock clock;
 
-	public OwnerService(OwnerRepository ownerRepository, Clock clock) {
+	public OwnerService(OwnerRepository ownerRepository, AppointmentRepository appointmentRepository, Clock clock) {
 		this.ownerRepository = ownerRepository;
+		this.appointmentRepository = appointmentRepository;
 		this.clock = clock;
 	}
 
@@ -53,12 +62,15 @@ public class OwnerService {
 	}
 
 	/**
-	 * Soft-deletes an owner. The guard for owners with open appointments is added together with the
-	 * appointment feature.
+	 * Soft-deletes an owner. It is rejected with 409 while any pet of the owner has an appointment that is neither
+	 * closed nor cancelled.
 	 */
 	@Transactional
 	public void softDelete(Long id) {
 		Owner owner = findActive(id);
+		if (appointmentRepository.existsOpenForOwner(id, FINISHED_STATUSES)) {
+			throw new ConflictException("Owner " + id + " has pets with open appointments and cannot be deleted");
+		}
 		owner.markDeleted(clock.instant());
 	}
 
