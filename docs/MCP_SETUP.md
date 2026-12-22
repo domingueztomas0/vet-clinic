@@ -12,6 +12,7 @@ The project uses the [Playwright MCP server](https://github.com/microsoft/playwr
 
 1. Start Claude Code in the repository root and approve the project MCP server when asked.
 2. Run `/mcp`: `playwright` must show as **connected**, with its browser tools listed.
+3. Last verified: /mcp showed playwright connected with 25 tools.
 
 ### Who uses it
 
