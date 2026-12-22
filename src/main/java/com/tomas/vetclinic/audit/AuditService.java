@@ -3,6 +3,7 @@ package com.tomas.vetclinic.audit;
 import java.time.Clock;
 import java.time.Instant;
 
+import com.tomas.vetclinic.common.TextSupport;
 import com.tomas.vetclinic.security.CurrentUser;
 
 import org.springframework.data.domain.Page;
@@ -41,7 +42,7 @@ public class AuditService {
 	@Transactional(readOnly = true)
 	public Page<AuditLogResponse> search(String entityType, Long entityId, AuditAction action, Long employeeId,
 			Instant from, Instant to, Pageable pageable) {
-		String type = entityType == null || entityType.isBlank() ? null : entityType.trim();
+		String type = TextSupport.blankToNull(entityType);
 		return repository.search(type, entityId, action, employeeId, from, to, pageable)
 				.map(AuditLogResponse::from);
 	}

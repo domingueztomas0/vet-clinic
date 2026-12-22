@@ -4,6 +4,7 @@ import java.time.Clock;
 
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.TextSupport;
 import com.tomas.vetclinic.owner.Owner;
 import com.tomas.vetclinic.owner.OwnerRepository;
 
@@ -28,7 +29,7 @@ public class PetService {
 	@Transactional
 	public PetResponse create(Long ownerId, PetRequest request) {
 		Owner owner = findActiveOwner(ownerId);
-		String chip = normalize(request.chipNumber());
+		String chip = TextSupport.blankToNull(request.chipNumber());
 		if (chip != null && petRepository.existsByChipNumber(chip)) {
 			throw chipTaken(chip);
 		}
@@ -56,7 +57,7 @@ public class PetService {
 	@Transactional
 	public PetResponse update(Long id, PetRequest request) {
 		Pet pet = findActive(id);
-		String chip = normalize(request.chipNumber());
+		String chip = TextSupport.blankToNull(request.chipNumber());
 		if (chip != null && petRepository.existsByChipNumberAndIdNot(chip, id)) {
 			throw chipTaken(chip);
 		}
@@ -71,9 +72,9 @@ public class PetService {
 	}
 
 	private void apply(Pet pet, PetRequest request, String chip) {
-		pet.update(request.name().trim(), request.species(), normalize(request.breed()),
+		pet.update(request.name().trim(), request.species(), TextSupport.blankToNull(request.breed()),
 				request.sex() == null ? Sex.UNKNOWN : request.sex(), request.dateOfBirth(), request.weight(),
-				normalize(request.color()), chip);
+				TextSupport.blankToNull(request.color()), chip);
 	}
 
 	private Owner findActiveOwner(Long ownerId) {
@@ -88,9 +89,5 @@ public class PetService {
 
 	private ConflictException chipTaken(String chip) {
 		return new ConflictException("Chip number '" + chip + "' is already registered to another pet");
-	}
-
-	private String normalize(String value) {
-		return value == null || value.isBlank() ? null : value.trim();
 	}
 }

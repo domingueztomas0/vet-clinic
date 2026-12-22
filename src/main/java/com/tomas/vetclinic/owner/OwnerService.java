@@ -1,13 +1,12 @@
 package com.tomas.vetclinic.owner;
 
 import java.time.Clock;
-import java.util.EnumSet;
-import java.util.Set;
 
 import com.tomas.vetclinic.appointment.AppointmentRepository;
-import com.tomas.vetclinic.appointment.AppointmentStatus;
+import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.TextSupport;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,16 +16,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OwnerService {
 
-	private static final Set<AppointmentStatus> FINISHED_STATUSES = EnumSet.of(AppointmentStatus.CLOSED,
-			AppointmentStatus.CANCELLED);
-
 	private final OwnerRepository ownerRepository;
 	private final AppointmentRepository appointmentRepository;
+	private final AppointmentStateMachine stateMachine;
 	private final Clock clock;
 
-	public OwnerService(OwnerRepository ownerRepository, AppointmentRepository appointmentRepository, Clock clock) {
+	public OwnerService(OwnerRepository ownerRepository, AppointmentRepository appointmentRepository,
+			AppointmentStateMachine stateMachine, Clock clock) {
 		this.ownerRepository = ownerRepository;
 		this.appointmentRepository = appointmentRepository;
+		this.stateMachine = stateMachine;
 		this.clock = clock;
 	}
 
@@ -36,7 +35,7 @@ public class OwnerService {
 		if (ownerRepository.existsByPhone(phone)) {
 			throw phoneTaken(phone);
 		}
-		Owner owner = new Owner(request.fullName().trim(), phone, normalize(request.email()));
+		Owner owner = new Owner(request.fullName().trim(), phone, TextSupport.blankToNull(request.email()));
 		return OwnerResponse.from(ownerRepository.saveAndFlush(owner));
 	}
 
@@ -57,7 +56,7 @@ public class OwnerService {
 		if (ownerRepository.existsByPhoneAndIdNot(phone, id)) {
 			throw phoneTaken(phone);
 		}
-		owner.update(request.fullName().trim(), phone, normalize(request.email()));
+		owner.update(request.fullName().trim(), phone, TextSupport.blankToNull(request.email()));
 		return OwnerResponse.from(ownerRepository.saveAndFlush(owner));
 	}
 
@@ -68,7 +67,7 @@ public class OwnerService {
 	@Transactional
 	public void softDelete(Long id) {
 		Owner owner = findActive(id);
-		if (appointmentRepository.existsOpenForOwner(id, FINISHED_STATUSES)) {
+		if (appointmentRepository.existsOpenForOwner(id, stateMachine.terminalStatuses())) {
 			throw new ConflictException("Owner " + id + " has pets with open appointments and cannot be deleted");
 		}
 		owner.markDeleted(clock.instant());
@@ -81,9 +80,5 @@ public class OwnerService {
 
 	private ConflictException phoneTaken(String phone) {
 		return new ConflictException("Phone '" + phone + "' is already registered to another owner");
-	}
-
-	private String normalize(String email) {
-		return email == null || email.isBlank() ? null : email.trim();
 	}
 }

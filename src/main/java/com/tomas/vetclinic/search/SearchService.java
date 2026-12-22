@@ -7,6 +7,7 @@ import java.util.stream.Collectors;
 
 import com.tomas.vetclinic.common.BadRequestException;
 import com.tomas.vetclinic.common.QuerySupport;
+import com.tomas.vetclinic.common.TextSupport;
 import com.tomas.vetclinic.owner.Owner;
 import com.tomas.vetclinic.owner.OwnerRepository;
 import com.tomas.vetclinic.pet.Pet;
@@ -39,11 +40,11 @@ public class SearchService {
 
 	@Transactional(readOnly = true)
 	public SearchResponse search(String q, String ownerName, String phone, String petName, String chip) {
-		String qValue = trimToNull(q);
-		String ownerNameValue = trimToNull(ownerName);
-		String phoneValue = trimToNull(phone);
-		String petNameValue = trimToNull(petName);
-		String chipValue = trimToNull(chip);
+		String qValue = TextSupport.blankToNull(q);
+		String ownerNameValue = TextSupport.blankToNull(ownerName);
+		String phoneValue = TextSupport.blankToNull(phone);
+		String petNameValue = TextSupport.blankToNull(petName);
+		String chipValue = TextSupport.blankToNull(chip);
 		if (qValue == null && ownerNameValue == null && phoneValue == null && petNameValue == null
 				&& chipValue == null) {
 			throw new BadRequestException("At least one of q, ownerName, phone, petName or chip is required");
@@ -72,9 +73,5 @@ public class SearchService {
 						.map(owner -> SearchResponse.OwnerMatch.from(owner,
 								petsByOwner.getOrDefault(owner.getId(), List.of())))
 						.toList());
-	}
-
-	private static String trimToNull(String value) {
-		return value == null || value.isBlank() ? null : value.trim();
 	}
 }

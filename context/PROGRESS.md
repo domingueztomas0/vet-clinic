@@ -143,7 +143,7 @@ One entry per increment, appended by the implementation agent after each run.
 ## INC-06: Service and Medication price lists CRUD
 - Result: completed
 - Files changed:
-  - src/main/java/com/tomas/vetclinic/catalog/: ServiceItem, ServiceItemRepository, ServiceItemRequest, ServiceItemResponse, ServiceItemService, ServiceItemController, Medication, MedicationRepository, MedicationRequest, MedicationResponse, MedicationService, MedicationController, CatalogSupport
+  - src/main/java/com/tomas/vetclinic/catalog/: ServiceItem, ServiceItemRepository, ServiceItemRequest, ServiceItemResponse, ServiceItemService, ServiceItemController, Medication, MedicationRepository, MedicationRequest, MedicationResponse, MedicationService, MedicationController, and `common/QuerySupport` (originally `CatalogSupport`)
   - src/test/java/com/tomas/vetclinic/catalog/ServiceItemControllerIntegrationTest.java, MedicationControllerIntegrationTest.java
   - context/PLAN.md (INC-06 status only)
 - Tests run: `./mvnw test -Dtest=ServiceItemControllerIntegrationTest,MedicationControllerIntegrationTest`: 13 tests, 0 failures. `./mvnw verify`: 94 tests, 0 failures, BUILD SUCCESS.
@@ -155,7 +155,7 @@ One entry per increment, appended by the implementation agent after each run.
   - [x] ./mvnw verify passes (evidence: 94 tests, 0 failures)
 - Decisions:
   - Classes live in package `catalog` (Assumption 1). Tables `services` and `medications`. Money fields are `BigDecimal` precision 12, scale 2, validated with `@DecimalMin("0.00")` and `@Digits(10, 2)`; a price of 0 is allowed. `durationMinutes` is `@Min(1)`.
-  - The `name` filter is a case-insensitive contains match in JPQL (`lower(name) like :pattern escape '\'`), with LIKE wildcards in the input escaped (`CatalogSupport`).
+  - The `name` filter is a case-insensitive contains match in JPQL (`lower(name) like :pattern escape '\'`), with LIKE wildcards in the input escaped (`common/QuerySupport`).
   - Duplicate code or SKU is checked in the service for a clear 409 message (values trimmed); the DB unique constraint is the safety net. Delete is a hard delete with an immediate flush so a future FK violation surfaces as 409 through the existing `DataIntegrityViolationException` handler. The referenced-item delete 409 cannot be tested yet, because no entity references the catalogs until INC-12; INC-12 must add that test (and may add an explicit reference check).
   - The medication `dosageForm` is optional; blank is stored as null.
 - Blockers: none
@@ -167,7 +167,7 @@ One entry per increment, appended by the implementation agent after each run.
   - src/main/java/com/tomas/vetclinic/common/BadRequestException.java (new, 400)
   - src/main/java/com/tomas/vetclinic/owner/OwnerRepository.java (JPQL `search`)
   - src/main/java/com/tomas/vetclinic/pet/PetRepository.java (JPQL `search`, `findActiveByOwnerIds`)
-  - src/main/java/com/tomas/vetclinic/catalog/CatalogSupport.java (class and `containsPattern` made public for reuse)
+  - src/main/java/com/tomas/vetclinic/common/QuerySupport.java (originally `catalog/CatalogSupport`; class and `containsPattern` made public for reuse)
   - src/test/java/com/tomas/vetclinic/search/SearchControllerIntegrationTest.java
   - context/PLAN.md (INC-07 status only)
 - Tests run: `./mvnw test -Dtest=SearchControllerIntegrationTest`: 9 tests, 0 failures. `./mvnw verify`: 103 tests, 0 failures, BUILD SUCCESS.

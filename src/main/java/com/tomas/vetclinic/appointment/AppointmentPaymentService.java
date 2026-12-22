@@ -10,10 +10,7 @@ import com.tomas.vetclinic.audit.AuditAction;
 import com.tomas.vetclinic.audit.AuditService;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
-import com.tomas.vetclinic.employee.EmployeeRole;
-import com.tomas.vetclinic.security.CurrentUser;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,15 +23,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class AppointmentPaymentService {
 
 	private final AppointmentRepository appointmentRepository;
-	private final CurrentUser currentUser;
+	private final AppointmentAccess access;
 	private final AppointmentStateMachine stateMachine;
 	private final AuditService auditService;
 	private final Clock clock;
 
-	public AppointmentPaymentService(AppointmentRepository appointmentRepository, CurrentUser currentUser,
+	public AppointmentPaymentService(AppointmentRepository appointmentRepository, AppointmentAccess access,
 			AppointmentStateMachine stateMachine, AuditService auditService, Clock clock) {
 		this.appointmentRepository = appointmentRepository;
-		this.currentUser = currentUser;
+		this.access = access;
 		this.stateMachine = stateMachine;
 		this.auditService = auditService;
 		this.clock = clock;
@@ -63,7 +60,7 @@ public class AppointmentPaymentService {
 
 		appointment.addPayment(amount, LocalDate.now(clock));
 		appointmentRepository.flush();
-		auditService.record(AppointmentService.AUDIT_ENTITY_TYPE, appointment.getId(),
+		auditService.record(Appointment.AUDIT_ENTITY_TYPE, appointment.getId(),
 				AuditAction.PAYMENT_REGISTERED, oldValue, AmountsAudit.describe(appointment));
 		return AppointmentResponse.from(appointment);
 	}
@@ -73,9 +70,7 @@ public class AppointmentPaymentService {
 	public List<PaymentResponse> list(Long appointmentId) {
 		Appointment appointment = appointmentRepository.findById(appointmentId)
 				.orElseThrow(() -> new NotFoundException("Appointment " + appointmentId + " not found"));
-		if (currentUser.role() == EmployeeRole.VET && !appointment.getVet().getId().equals(currentUser.id())) {
-			throw new AccessDeniedException("Appointment belongs to another vet");
-		}
+		access.requireReadable(appointment);
 		return appointment.getPayments().stream().map(PaymentResponse::from).toList();
 	}
 }

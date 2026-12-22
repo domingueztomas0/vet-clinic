@@ -14,7 +14,6 @@ import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.employee.EmployeeRepository;
 import com.tomas.vetclinic.security.CurrentUser;
 
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,18 +31,20 @@ public class AppointmentItemService {
 	private final EmployeeRepository employeeRepository;
 	private final CurrentUser currentUser;
 	private final AppointmentStateMachine stateMachine;
+	private final AppointmentAccess access;
 	private final AuditService auditService;
 
 	public AppointmentItemService(AppointmentRepository appointmentRepository,
 			ServiceItemRepository serviceItemRepository, MedicationRepository medicationRepository,
 			EmployeeRepository employeeRepository, CurrentUser currentUser, AppointmentStateMachine stateMachine,
-			AuditService auditService) {
+			AppointmentAccess access, AuditService auditService) {
 		this.appointmentRepository = appointmentRepository;
 		this.serviceItemRepository = serviceItemRepository;
 		this.medicationRepository = medicationRepository;
 		this.employeeRepository = employeeRepository;
 		this.currentUser = currentUser;
 		this.stateMachine = stateMachine;
+		this.access = access;
 		this.auditService = auditService;
 	}
 
@@ -51,7 +52,7 @@ public class AppointmentItemService {
 	public AppointmentResponse addLineItem(Long appointmentId, LineItemRequest request) {
 		Appointment appointment = loadEditable(appointmentId, "line items");
 		Employee performer = resolvePerformer(request.performerId());
-		String oldValue = describeAmounts(appointment);
+		String oldValue = AmountsAudit.describe(appointment);
 
 		int quantity = request.quantity();
 		if (request.serviceId() != null) {
@@ -65,8 +66,8 @@ public class AppointmentItemService {
 			appointment.addMedicationLineItem(medication, quantity, performer);
 		}
 		appointmentRepository.flush();
-		auditService.record(AppointmentService.AUDIT_ENTITY_TYPE, appointment.getId(), AuditAction.LINE_ITEM_ADDED,
-				oldValue, describeAmounts(appointment));
+		auditService.record(Appointment.AUDIT_ENTITY_TYPE, appointment.getId(), AuditAction.LINE_ITEM_ADDED,
+				oldValue, AmountsAudit.describe(appointment));
 		return AppointmentResponse.from(appointment);
 	}
 
@@ -76,12 +77,12 @@ public class AppointmentItemService {
 		LineItem item = appointment.findLineItem(itemId).orElseThrow(() -> new NotFoundException(
 				"Line item " + itemId + " not found in appointment " + appointmentId));
 		checkEditable(appointment, "line items");
-		String oldValue = describeAmounts(appointment);
+		String oldValue = AmountsAudit.describe(appointment);
 
 		appointment.removeLineItem(item);
 		appointmentRepository.flush();
-		auditService.record(AppointmentService.AUDIT_ENTITY_TYPE, appointment.getId(), AuditAction.LINE_ITEM_REMOVED,
-				oldValue, describeAmounts(appointment));
+		auditService.record(Appointment.AUDIT_ENTITY_TYPE, appointment.getId(), AuditAction.LINE_ITEM_REMOVED,
+				oldValue, AmountsAudit.describe(appointment));
 		return AppointmentResponse.from(appointment);
 	}
 
@@ -120,9 +121,7 @@ public class AppointmentItemService {
 	private Appointment loadForVet(Long appointmentId) {
 		Appointment appointment = appointmentRepository.findForUpdateById(appointmentId)
 				.orElseThrow(() -> new NotFoundException("Appointment " + appointmentId + " not found"));
-		if (!appointment.getVet().getId().equals(currentUser.id())) {
-			throw new AccessDeniedException("Only the assigned vet can change line items and prescriptions");
-		}
+		access.requireAssignedVet(appointment, "Only the assigned vet can change line items and prescriptions");
 		return appointment;
 	}
 
@@ -141,9 +140,5 @@ public class AppointmentItemService {
 			throw new BadRequestException("Employee " + id + " is not active and cannot be the performer");
 		}
 		return performer;
-	}
-
-	private static String describeAmounts(Appointment appointment) {
-		return AmountsAudit.describe(appointment);
 	}
 }
