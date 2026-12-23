@@ -12,6 +12,7 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -49,6 +50,19 @@ public class SecurityConfig {
 				.authorizeHttpRequests(authorize -> authorize
 						.requestMatchers("/api/auth/login").permitAll()
 						.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+						.requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs", "/v3/api-docs/**").permitAll()
+						// ADMIN-only writes are also enforced here because @PreAuthorize runs after the request body
+						// is bound and validated, which would answer 400 instead of 403 to a VET.
+						.requestMatchers("/api/employees", "/api/employees/**").hasRole("ADMIN")
+						.requestMatchers(HttpMethod.POST, "/api/owners", "/api/owners/*/pets", "/api/services",
+								"/api/medications", "/api/appointments", "/api/appointments/*/payments")
+						.hasRole("ADMIN")
+						.requestMatchers(HttpMethod.PUT, "/api/owners/*", "/api/pets/*", "/api/services/*",
+								"/api/medications/*")
+						.hasRole("ADMIN")
+						.requestMatchers(HttpMethod.DELETE, "/api/owners/*", "/api/pets/*", "/api/services/*",
+								"/api/medications/*")
+						.hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.exceptionHandling(handling -> handling
 						.authenticationEntryPoint(entryPoint)
@@ -76,13 +90,14 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	JwtDecoder jwtDecoder(SecretKey jwtSecretKey, Clock clock) {
+	JwtDecoder jwtDecoder(SecretKey jwtSecretKey, Clock clock, ActiveEmployeeJwtValidator activeEmployeeValidator) {
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSecretKey)
 				.macAlgorithm(MacAlgorithm.HS256)
 				.build();
 		JwtTimestampValidator timestampValidator = new JwtTimestampValidator(Duration.ZERO);
 		timestampValidator.setClock(clock);
-		OAuth2TokenValidator<Jwt> validator = new DelegatingOAuth2TokenValidator<>(timestampValidator);
+		OAuth2TokenValidator<Jwt> validator = new DelegatingOAuth2TokenValidator<>(timestampValidator,
+				activeEmployeeValidator);
 		decoder.setJwtValidator(validator);
 		return decoder;
 	}

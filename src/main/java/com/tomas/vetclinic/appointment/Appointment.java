@@ -43,6 +43,9 @@ import org.hibernate.annotations.BatchSize;
 })
 public class Appointment extends BaseEntity {
 
+	/** The entity type under which changes of an appointment are written to the audit log. */
+	static final String AUDIT_ENTITY_TYPE = "APPOINTMENT";
+
 	@Column(name = "date_time", nullable = false)
 	private LocalDateTime dateTime;
 

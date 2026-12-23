@@ -5,6 +5,7 @@ import com.tomas.vetclinic.appointment.PrescriptionRepository;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
 import com.tomas.vetclinic.common.QuerySupport;
+import com.tomas.vetclinic.common.TextSupport;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -31,7 +32,7 @@ public class MedicationService {
 		if (repository.existsBySku(sku)) {
 			throw skuTaken(sku);
 		}
-		Medication medication = new Medication(sku, request.name().trim(), normalize(request.dosageForm()),
+		Medication medication = new Medication(sku, request.name().trim(), TextSupport.blankToNull(request.dosageForm()),
 				request.purchasePrice(), request.salePrice());
 		return MedicationResponse.from(repository.saveAndFlush(medication));
 	}
@@ -54,8 +55,8 @@ public class MedicationService {
 		if (repository.existsBySkuAndIdNot(sku, id)) {
 			throw skuTaken(sku);
 		}
-		medication.update(sku, request.name().trim(), normalize(request.dosageForm()), request.purchasePrice(),
-				request.salePrice());
+		medication.update(sku, request.name().trim(), TextSupport.blankToNull(request.dosageForm()),
+				request.purchasePrice(), request.salePrice());
 		return MedicationResponse.from(repository.saveAndFlush(medication));
 	}
 
@@ -81,9 +82,5 @@ public class MedicationService {
 
 	private ConflictException skuTaken(String sku) {
 		return new ConflictException("Medication SKU '" + sku + "' is already in use");
-	}
-
-	private String normalize(String value) {
-		return value == null || value.isBlank() ? null : value.trim();
 	}
 }

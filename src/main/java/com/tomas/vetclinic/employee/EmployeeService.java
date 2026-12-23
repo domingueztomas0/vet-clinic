@@ -2,6 +2,7 @@ package com.tomas.vetclinic.employee;
 
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.TextSupport;
 import com.tomas.vetclinic.security.CurrentUser;
 
 import org.springframework.data.domain.Page;
@@ -30,7 +31,7 @@ public class EmployeeService {
 			throw usernameTaken(request.username());
 		}
 		Employee employee = new Employee(request.fullName(), request.role(),
-				normalize(request.specialization()), request.username(),
+				TextSupport.blankToNull(request.specialization()), request.username(),
 				passwordEncoder.encode(request.password()));
 		return EmployeeResponse.from(employeeRepository.saveAndFlush(employee));
 	}
@@ -51,8 +52,8 @@ public class EmployeeService {
 		if (employeeRepository.existsByUsernameAndIdNot(request.username(), id)) {
 			throw usernameTaken(request.username());
 		}
-		employee.updateProfile(request.fullName(), request.role(), normalize(request.specialization()),
-				request.username());
+		employee.updateProfile(request.fullName(), request.role(),
+				TextSupport.blankToNull(request.specialization()), request.username());
 		if (request.password() != null) {
 			employee.changePasswordHash(passwordEncoder.encode(request.password()));
 		}
@@ -75,9 +76,5 @@ public class EmployeeService {
 
 	private ConflictException usernameTaken(String username) {
 		return new ConflictException("Username '" + username + "' is already in use");
-	}
-
-	private String normalize(String specialization) {
-		return specialization == null || specialization.isBlank() ? null : specialization.trim();
 	}
 }

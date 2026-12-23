@@ -2,6 +2,7 @@ package com.tomas.vetclinic.appointment.statemachine;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -132,6 +133,9 @@ public class AppointmentStateMachine {
 
 	private static final Map<AppointmentStatus, List<Edge>> EDGES = indexByOrigin(EDGE_LIST);
 
+	/** The statuses without any outgoing edge (CLOSED and CANCELLED). */
+	private static final Set<AppointmentStatus> TERMINAL = terminalStatusesOf(EDGES);
+
 	private static final Set<AppointmentStatus> EDITABLE = EnumSet.of(CHECKED_IN, IN_PROGRESS, ON_HOLD);
 
 	private static final Set<AppointmentStatus> PAYABLE = EnumSet.of(READY);
@@ -177,6 +181,11 @@ public class AppointmentStateMachine {
 		return PAYABLE.contains(status);
 	}
 
+	/** The statuses an appointment can never leave: it is finished (closed or cancelled). */
+	public Set<AppointmentStatus> terminalStatuses() {
+		return TERMINAL;
+	}
+
 	private static boolean hasText(String value) {
 		return value != null && !value.isBlank();
 	}
@@ -187,5 +196,11 @@ public class AppointmentStateMachine {
 			byOrigin.computeIfAbsent(edge.from(), k -> new ArrayList<>()).add(edge);
 		}
 		return byOrigin;
+	}
+
+	private static Set<AppointmentStatus> terminalStatusesOf(Map<AppointmentStatus, List<Edge>> edgesByOrigin) {
+		Set<AppointmentStatus> terminal = EnumSet.allOf(AppointmentStatus.class);
+		terminal.removeAll(edgesByOrigin.keySet());
+		return Collections.unmodifiableSet(terminal);
 	}
 }
