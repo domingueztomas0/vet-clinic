@@ -11,7 +11,6 @@ import com.tomas.vetclinic.e2e.ClinicScenario.StaffMember;
 import com.tomas.vetclinic.support.IntegrationTest;
 import com.tomas.vetclinic.support.TestUsers;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
@@ -54,7 +53,6 @@ class GapCoverageIntegrationTest {
 	}
 
 	@Test
-	@Disabled("BUG: a JWT issued before the employee was deactivated keeps working until it expires")
 	void rejectsTheTokenOfAnEmployeeAfterTheyAreDeactivated() throws Exception {
 		ClinicScenario clinic = scenario();
 		StaffMember vet = clinic.addVet();

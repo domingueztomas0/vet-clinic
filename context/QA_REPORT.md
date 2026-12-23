@@ -164,3 +164,33 @@ Totals: 61 numbered scenarios, 3 FAIL rows (8, 56, 61). Row 8 is the known bug, 
 - Owner and pet validation of the phone pattern with unusual formats beyond the blank/invalid cases above.
 - ADMIN rollbacks IN_PROGRESS to CHECKED_IN, READY to IN_PROGRESS: only CHECKED_IN to BOOKED, ON_HOLD to IN_PROGRESS and PAID to READY were exercised.
 - VET isolation for PATCH clinical-notes on another vet's appointment, DELETE line item/prescription of another vet's appointment: the same authorization check returned 403 for the other write endpoints tested.
+
+## Fixes
+
+Date: 2026-12-23. Each regression test was run before the fix and failed with the symptom from the report (500, 400, 200 where 400, 403 and 401 were expected), then passed after the fix. `./mvnw verify`: 482 tests, 0 failures, 0 skipped.
+
+### QA-01: unknown or invalid `sort` returned 500
+
+- Cause: the sort property reaches the query unchecked. Derived queries (for example `findByDeletedFalse`) throw `PropertyReferenceException`; `@Query` queries throw `InvalidDataAccessApiUsageException` wrapping a Hibernate `SemanticException` ("Could not resolve attribute ...") or Spring Data's "Sort expression ... must only contain property references" error (the case when Swagger sends `["string"]`). None had a handler, so they fell through to the generic 500.
+- Fix: `GlobalExceptionHandler` maps `PropertyReferenceException`, and an `InvalidDataAccessApiUsageException` whose cause chain contains a sort error, to 400 in the shared format with a `sort` detail (`Invalid sort property 'x'`). Any other `InvalidDataAccessApiUsageException` still returns the generic 500. The message never includes entity names or query text.
+- Note: `GET /api/pets/{petId}/history` has a fixed newest-first order and ignores the client sort by design (`PetHistoryService`), so it answers 200 and never failed.
+- Regression tests (`SortValidationIntegrationTest`):
+  - `returns400InTheSharedErrorFormatForAnUnknownSortPropertyOnEveryPaginatedEndpoint`
+  - `returns400ForAnUnknownSortPropertyWithADirectionAndForAnyOneOfSeveralSortParameters`
+  - guards: `stillSortsByAValidPropertyAndKeepsTheDefaultOrderWhenNoSortIsGiven`, `petHistoryHasAFixedOrderAndIgnoresTheSortInsteadOfFailing`
+
+### QA-02: validation ran before authorization on ADMIN-only writes
+
+- Cause: `@PreAuthorize` is method security, evaluated when the controller method is invoked, which is after Spring MVC has bound and validated the `@Valid @RequestBody`. A VET with an invalid or malformed body therefore got 400 instead of 403. This affected every ADMIN-only endpoint that takes a body, not only the two found in QA.
+- Fix: `SecurityConfig` now also enforces the ADMIN role in the filter chain, which runs before the controller: `/api/employees/**`; POST on owners, owner pets, services, medications, appointments and payments; PUT and DELETE on owners, pets, services and medications. `@PreAuthorize` stays as a second layer. A request without a token still gets 401.
+- Regression tests (`AuthorizationBeforeValidationIntegrationTest`):
+  - `returns403ForAVetSendingAnInvalidBodyToAnAdminOnlyWriteEndpoint` (12 endpoints)
+  - `returns403ForAVetSendingAMalformedBodyToAnAdminOnlyWriteEndpoint`
+  - `returns403ForAVetSendingTheQaReproductionBodiesToOwnersAndEmployees`
+  - guards: `stillReturns400ForAnAdminSendingAnInvalidBody`, `returns401ForARequestWithoutATokenBeforeValidatingTheBody`
+
+### KNOWN-1: JWT of a deactivated employee kept working
+
+- Cause: the JWT decoder only checked signature and expiry. The `active` flag was read at login only, so a token issued before deactivation stayed valid until it expired (up to 1 hour).
+- Fix: new `ActiveEmployeeJwtValidator` is added to the decoder's validators in `SecurityConfig`. On every request it loads the employee from the `employeeId` claim and rejects the token (401, shared error format) if the employee is missing or inactive, or the claim is absent. Cost: one primary-key lookup per authenticated request.
+- Regression test: `GapCoverageIntegrationTest.rejectsTheTokenOfAnEmployeeAfterTheyAreDeactivated` (the `@Disabled` was removed).

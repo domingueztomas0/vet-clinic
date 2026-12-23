@@ -6,10 +6,13 @@ import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 
+import org.hibernate.query.SemanticException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -80,6 +83,21 @@ public class GlobalExceptionHandler {
 		return build(HttpStatus.BAD_REQUEST, message, request, details);
 	}
 
+	@ExceptionHandler(PropertyReferenceException.class)
+	ResponseEntity<ErrorResponse> handleUnknownSortProperty(PropertyReferenceException ex,
+			HttpServletRequest request) {
+		return invalidSort(ex.getPropertyName(), request);
+	}
+
+	@ExceptionHandler(InvalidDataAccessApiUsageException.class)
+	ResponseEntity<ErrorResponse> handleInvalidDataAccessUsage(InvalidDataAccessApiUsageException ex,
+			HttpServletRequest request) {
+		if (isSortError(ex)) {
+			return invalidSort(null, request);
+		}
+		return handleUnexpected(ex, request);
+	}
+
 	@ExceptionHandler(DataIntegrityViolationException.class)
 	ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
 			HttpServletRequest request) {
@@ -114,6 +132,24 @@ public class GlobalExceptionHandler {
 		}
 		log.error("Unexpected error on {} {}", request.getMethod(), request.getRequestURI(), ex);
 		return build(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error", request, List.of());
+	}
+
+	private static boolean isSortError(Throwable ex) {
+		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+			if (cause instanceof PropertyReferenceException || cause instanceof SemanticException
+					|| (cause.getMessage() != null && cause.getMessage().contains("Sort expression"))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private ResponseEntity<ErrorResponse> invalidSort(String property, HttpServletRequest request) {
+		String[] requested = request.getParameterValues("sort");
+		String message = property != null ? "Invalid sort property '" + property + "'"
+				: "Invalid sort property in '" + String.join("&", requested != null ? requested : new String[0]) + "'";
+		return build(HttpStatus.BAD_REQUEST, message, request,
+				List.of(new ErrorResponse.FieldDetail("sort", message)));
 	}
 
 	private ResponseEntity<ErrorResponse> build(HttpStatusCode statusCode, String message,
