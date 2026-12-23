@@ -194,3 +194,41 @@ Date: 2026-12-23. Each regression test was run before the fix and failed with th
 - Cause: the JWT decoder only checked signature and expiry. The `active` flag was read at login only, so a token issued before deactivation stayed valid until it expired (up to 1 hour).
 - Fix: new `ActiveEmployeeJwtValidator` is added to the decoder's validators in `SecurityConfig`. On every request it loads the employee from the `employeeId` claim and rejects the token (401, shared error format) if the employee is missing or inactive, or the claim is absent. Cost: one primary-key lookup per authenticated request.
 - Regression test: `GapCoverageIntegrationTest.rejectsTheTokenOfAnEmployeeAfterTheyAreDeactivated` (the `@Disabled` was removed).
+
+## Re-test
+
+Date: 2026-12-23. Scope: only QA-01, QA-02 and KNOWN-1, after the fixes above. Method: fresh app (`./mvnw spring-boot:run`, empty H2, seeded `admin/admin123`), driven through Swagger UI in a real browser (Playwright). VET employees vet1 (id 2) and vet2 (id 3) were created by the ADMIN for the run. Result: 3 of 3 PASS.
+
+| Item | Result |
+|---|---|
+| QA-01 | PASS |
+| QA-02 | PASS |
+| KNOWN-1 | PASS |
+
+### QA-01: PASS
+
+- GET /api/appointments with the untouched default pageable `{"page":0,"size":1,"sort":["string"]}`: 400 (was 500). Body: `{status:400, error:"Bad Request", message:"Invalid sort property in '[\"string\"]'", path:"/api/appointments", details:[{field:"sort", message:"Invalid sort property in '[\"string\"]'"}]}`.
+- GET /api/owners with the same default: the same 400, `path:"/api/owners"`.
+- `{"page":0,"size":20}` on both endpoints: 200 with an empty page.
+- A valid sort (`"sort":"dateTime,desc"` on appointments, `"sort":"fullName,asc"` on owners): 200. Both lists were empty, so the ordering itself was not checked in the browser.
+- Note: Swagger UI sends the `sort` array as the literal string `["string"]`. A valid sort has to be typed as a plain string.
+
+### QA-02: PASS
+
+- VET (vet2), POST /api/owners `{"fullName":"","phone":""}`: 403 `Access is denied` (was 400).
+- VET, POST /api/employees with role ADMIN plus a specialization: 403, same shape (was 400).
+- VET, valid owner body and valid employee body: 403 each.
+- ADMIN, invalid owner body: 400 "Validation failed" with details for `fullName` and `phone`. ADMIN, ADMIN+specialization employee body: 400 with field `specializationAllowedForRole`. Validation still works for the allowed role.
+- No token, invalid owner and employee bodies: 401 "Authentication is required". A valid body with no token was not tried.
+
+### KNOWN-1: PASS
+
+- vet1 token before deactivation, GET /api/appointments: 200.
+- ADMIN DELETE /api/employees/2: 204.
+- Login as vet1: 401 "Invalid username or password".
+- GET /api/appointments with the old vet1 token: 401 "Authentication is required" (was 200).
+- ADMIN token on the same call: 200.
+
+### Notes
+
+- No unexpected behavior was seen. The 400, 401 and 403 responses show up as console errors in the browser, which is expected.
