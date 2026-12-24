@@ -201,6 +201,27 @@ class SecurityIntegrationTest {
 	}
 
 	@Test
+	void returnsIdentical401BodiesForUnknownUserInactiveEmployeeAndWrongPassword() throws Exception {
+		Employee active = testUsers.createVet();
+		Employee inactive = testUsers.create(Role.VET, false);
+
+		String unknown = login("nobody-" + java.util.UUID.randomUUID(), TestUsers.PASSWORD)
+				.andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
+		String inactiveBody = login(inactive.getUsername(), TestUsers.PASSWORD)
+				.andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
+		String wrongPassword = login(active.getUsername(), "wrong-password")
+				.andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
+
+		assertThat(withoutTimestamp(inactiveBody)).isEqualTo(withoutTimestamp(unknown));
+		assertThat(withoutTimestamp(wrongPassword)).isEqualTo(withoutTimestamp(unknown));
+		assertThat(unknown).contains("Invalid username or password");
+	}
+
+	private static String withoutTimestamp(String body) {
+		return body.replaceAll("\"timestamp\":\"[^\"]*\",?", "");
+	}
+
+	@Test
 	void storesPasswordsAsBcryptHashes() {
 		Employee vet = testUsers.createVet();
 

@@ -16,6 +16,8 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
 
 	boolean existsByUsernameAndIdNot(String username, Long id);
 
+	long countByRoleAndActiveTrue(Role role);
+
 	@Query("""
 			select e from Employee e
 			where (:role is null or e.role = :role)

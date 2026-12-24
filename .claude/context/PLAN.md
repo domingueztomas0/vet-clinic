@@ -403,7 +403,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 6 (all flows), Acceptance 3, 5, 8, 9, 10 (cross-feature verification), 11
 
 ### INC-16: Security and employee hardening, final gate
-- Status: pending
+- Status: completed
 - Goal: Close the Medium review findings carried from INC-02 and INC-03 and run the final acceptance gate.
 - Depends on: INC-15
 - Scope:

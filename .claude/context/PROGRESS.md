@@ -473,3 +473,35 @@ Orchestrator: INC-14 committed after 1 attempt(s); review Medium findings: (1) o
 - Blockers: none
 
 Orchestrator: INC-15 committed after 1 attempt(s); review Medium findings: none. Low notes: `QueryCountTest` needs its own Spring context (about 33 s standalone, about 5 s inside the full run); the `/test-` source scan depends on the working directory (`src/main/java`); `VetIsolationSweepTest` payment row is a role 403, not a vet-isolation check
+
+## INC-16: Security and employee hardening, final gate
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/security/AuthService.java (one `matches` per attempt, dummy hash)
+  - src/main/java/com/tomas/vetclinic/security/ProdConfigurationValidator.java (new)
+  - src/main/java/com/tomas/vetclinic/employee/EmployeeService.java, EmployeeRepository.java (`countByRoleAndActiveTrue`)
+  - src/main/resources/application.properties (comment only, defaults unchanged)
+  - src/test/java/com/tomas/vetclinic/security/AuthServiceTest.java, ProdConfigurationValidatorTest.java (new), SecurityIntegrationTest.java (one test added, no existing assertion changed)
+  - src/test/java/com/tomas/vetclinic/employee/EmployeeServiceLastAdminTest.java, EmployeeAdminGuardIntegrationTest.java (new)
+- Tests run:
+  - `./mvnw test -Dtest='AuthServiceTest,ProdConfigurationValidatorTest,EmployeeServiceLastAdminTest,EmployeeAdminGuardIntegrationTest,SecurityIntegrationTest,EmployeeControllerTest'`: 66 tests, 2 errors on the first run (Mockito stubbing a spy inside `thenReturn`, fixed in the test), then `AuthServiceTest` 5 tests, 0 failures
+  - `./mvnw clean verify`: `Tests run: 907, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS
+  - `./mvnw verify -Pcoverage`: `Tests run: 907, Failures: 0, Errors: 0, Skipped: 0`, "All coverage checks have been met.", BUILD SUCCESS; JaCoCo csv lines covered 1108, missed 20 (98.2%)
+  - `./mvnw verify -Dsurefire.runOrder=reversealphabetical`: `Tests run: 907, Failures: 0, Errors: 0, Skipped: 0`, BUILD SUCCESS
+  - Manual start: `./mvnw spring-boot:run` in the background; `GET /actuator/health` returned `{"groups":["liveness","readiness"],"status":"UP"}`; `POST /api/auth/login` with `admin` / `admin123` returned 200 with `{"token":"eyJhbGciOiJIUzI1NiJ9...","tokenType":"Bearer","expiresAt":"2026-12-24T18:27:02.891433200Z","role":"ADMIN"}`; a wrong password returned 401. The process tree (PID 8852) was then terminated; port 8080 was confirmed free and no java process was left.
+- Completion criteria:
+  - [x] Login timing: `matches` called exactly once for unknown user, inactive employee, wrong password (and valid login), three 401 bodies identical apart from `timestamp`, valid login 200 with token (evidence: AuthServiceTest.checksThePasswordExactlyOnceWhenTheUsernameIsUnknown, ...WhenTheEmployeeIsInactive, ...WhenThePasswordIsWrong, ...AndIssuesATokenWhenCredentialsAreValid; SecurityIntegrationTest.returnsIdentical401BodiesForUnknownUserInactiveEmployeeAndWrongPassword, returns200WithTokenWhenCredentialsAreValid)
+  - [x] Prod validator: fails naming `app.jwt.secret`, fails naming `app.bootstrap.admin.password`, accepts when both are overridden (secret of at least 32 bytes), accepts defaults without `prod`; the normal suite context is unaffected (evidence: ProdConfigurationValidatorTest, 8 tests including the ApplicationContextRunner cases; the full suite does not activate `prod`)
+  - [x] Last-admin guard: own-role change via PUT returns 409 and the role is unchanged; demote or deactivate (PUT) and deactivate (DELETE) of the only active ADMIN is 409 naming the rule with data unchanged; two active admins allow demoting the other (200); own username and fullName change is 200 (evidence: EmployeeAdminGuardIntegrationTest.returns409AndKeepsTheRoleWhenAnAdminChangesTheirOwnRole, returns200WhenAnAdminDemotesAnotherAdminWhileTwoActiveAdminsExist, returns200WhenAnAdminChangesTheirOwnUsernameAndFullName; EmployeeServiceLastAdminTest.returns409WhenDemotingTheOnlyActiveAdminViaUpdate, returns409WhenDeactivatingTheOnlyActiveAdminViaUpdate, returns409WhenDeactivatingTheOnlyActiveAdminViaDelete)
+  - [x] `./mvnw clean verify` passes (evidence: 907 tests, 0 failures)
+  - [x] `./mvnw verify -Pcoverage` passes the 80% line gate (evidence: "All coverage checks have been met", 98.2%)
+  - [x] `./mvnw verify -Dsurefire.runOrder=reversealphabetical` passes (evidence: 907 tests, 0 failures)
+  - [x] Manual start: health UP and admin login returns a token (evidence: output recorded above)
+- Decisions:
+  - Dummy hash: `AuthService` computes `passwordEncoder.encode(UUID.randomUUID())` once in its constructor with the injected encoder, so the cost factor matches. An unknown or inactive user is checked against it, and the result is a failure regardless of the match.
+  - Dev defaults stay in `application.properties` only. `ProdConfigurationValidator` (`@Component @Profile("prod")`, throws `IllegalStateException` from its constructor) reads the default secret and admin password from the packaged `application.properties` on the classpath, so they are defined in one place and not copied into Java.
+  - Last-admin guard: own-role rule (id equals `CurrentUser.id()` and role differs) is checked after the existing self-deactivation guard, so self-deactivation keeps its message. The last-admin rule triggers only when the target is an active ADMIN, the change leaves it not an active ADMIN, and `countByRoleAndActiveTrue(ADMIN)` is 1 or less. Inactive admins and VETs are not affected. The "only active ADMIN" cases are covered by a Mockito service unit test, because the shared test database always holds several active admins; no real admins are deactivated in integration tests.
+  - No new locking for concurrent demotions (not required by the plan).
+- Blockers: none
+
+Orchestrator: INC-16 committed after 1 attempt(s); review Medium findings: (1) `ProdConfigurationValidator` fails open: if the packaged `application.properties` ever loses the `app.jwt.secret` or `app.bootstrap.admin.password` key, the default is null, the null guard skips the check and prod starts unprotected (fix: throw `IllegalStateException` when either packaged default is null or blank); (2) no lock protects concurrent demotions, so two admins demoting each other at the same moment can both pass the count check and leave zero active ADMINs (known limitation, not required by the plan); (3) the only-active-admin 409 cases are tested with a mocked repository only, with no integration test of service, repository and 409 mapping together. Low: no test proves the dummy-hash value cannot authenticate

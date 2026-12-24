@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class EmployeeService {
 
 	static final String USERNAME_EXISTS = "Username already exists";
+	static final String LAST_ADMIN = "The last active administrator cannot be demoted or deactivated";
 
 	private static final Set<String> SORTABLE = Set.of("id", "fullName", "username", "role", "specialization",
 			"active", "createdAt");
@@ -60,6 +61,13 @@ public class EmployeeService {
 		if (Boolean.FALSE.equals(request.active()) && employee.isActive()) {
 			assertNotSelf(id, currentEmployeeId);
 		}
+		if (id.equals(currentEmployeeId) && employee.getRole() != request.role()) {
+			throw new BusinessRuleException("An administrator cannot change their own role");
+		}
+		boolean staysActive = request.active() == null ? employee.isActive() : request.active();
+		if (!(staysActive && request.role() == Role.ADMIN)) {
+			assertNotLastActiveAdmin(employee);
+		}
 		employee.setFullName(request.fullName());
 		employee.setUsername(request.username());
 		employee.setRole(request.role());
@@ -77,8 +85,20 @@ public class EmployeeService {
 	public Employee deactivate(Long id, Long currentEmployeeId) {
 		Employee employee = get(id);
 		assertNotSelf(id, currentEmployeeId);
+		assertNotLastActiveAdmin(employee);
 		employee.setActive(false);
 		return employeeRepository.saveAndFlush(employee);
+	}
+
+	/**
+	 * Rejects a change that removes the given employee from the active ADMINs when no other active ADMIN remains.
+	 * Callers invoke it only for changes that demote or deactivate the employee.
+	 */
+	private void assertNotLastActiveAdmin(Employee employee) {
+		if (employee.getRole() == Role.ADMIN && employee.isActive()
+				&& employeeRepository.countByRoleAndActiveTrue(Role.ADMIN) <= 1) {
+			throw new BusinessRuleException(LAST_ADMIN);
+		}
 	}
 
 	private void assertNotSelf(Long id, Long currentEmployeeId) {
