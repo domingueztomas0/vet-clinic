@@ -32,3 +32,38 @@ One entry per increment, appended by the implementation agent; orchestrator note
 - Blockers: none
 
 Orchestrator: INC-01 committed after 1 attempt(s); review Medium findings: none
+
+## INC-02: Security, JWT authentication and Employee entity
+- Result: completed
+- Files changed:
+  - pom.xml (added spring-boot-starter-security, spring-boot-starter-oauth2-resource-server, spring-boot-starter-security-test)
+  - src/main/resources/application.properties (app.jwt.*, app.bootstrap.admin.*)
+  - src/main/java/com/tomas/vetclinic/employee/Role.java, Employee.java, EmployeeRepository.java
+  - src/main/java/com/tomas/vetclinic/common/UnauthorizedException.java, GlobalExceptionHandler.java (AccessDeniedException -> 403, AuthenticationException -> 401)
+  - src/main/java/com/tomas/vetclinic/security/SecurityConfig.java, JwtProperties.java, BootstrapProperties.java, JwtService.java, JsonErrorWriter.java, JsonAuthenticationEntryPoint.java, JsonAccessDeniedHandler.java, CurrentUser.java, LoginRequest.java, LoginResponse.java, AuthService.java, AuthController.java, DefaultAdminSeeder.java
+  - src/test/java/com/tomas/vetclinic/security/TestUsers.java, SecurityProbeController.java, SecurityIntegrationTest.java
+  - src/test/java/com/tomas/vetclinic/common/GlobalExceptionHandlerTest.java, HealthEndpointTest.java (now send an ADMIN bearer token, assertions unchanged)
+- Tests run:
+  - `./mvnw test -Dtest='SecurityIntegrationTest,GlobalExceptionHandlerTest,HealthEndpointTest'`: 32 tests, 0 failures
+  - `./mvnw verify`: 34 tests, 0 failures, BUILD SUCCESS
+- Completion criteria:
+  - [x] Login with valid credentials returns 200 and a token; wrong password 401; inactive employee 401 (evidence: SecurityIntegrationTest.returns200WithTokenWhenCredentialsAreValid, returns401WhenPasswordIsWrong, returns401WhenEmployeeIsInactive)
+  - [x] No token on a protected path returns 401 with the JSON error body (evidence: returns401WithJsonErrorBodyWhenNoTokenIsSent)
+  - [x] VET on the ADMIN-only endpoint returns 403 with JSON body; ADMIN gets 200 (evidence: returns403WithJsonErrorBodyWhenVetCallsAdminOnlyEndpoint, returns200WhenAdminCallsAdminOnlyEndpoint)
+  - [x] Expired or tampered token returns 401 (evidence: returns401WhenTokenIsExpired, returns401WhenTokenIsTampered, returns401WhenRoleInPayloadIsChangedWithoutResigning)
+  - [x] /actuator/health reachable without a token (evidence: keepsHealthEndpointPublic, HealthEndpointTest)
+  - [x] Stored password hash is BCrypt, not the plain password (evidence: storesPasswordsAsBcryptHashes, seedsDefaultAdminWhoCanLogIn)
+  - [x] ./mvnw verify passes (evidence: 34 tests, 0 failures)
+- Decisions:
+  - JWT library: Spring Security OAuth2 resource server with Nimbus (`spring-boot-starter-oauth2-resource-server`), HS256, versions managed by the Boot parent. Tokens carry `sub` (username), `employeeId`, `role` (ADMIN or VET, mapped to `ROLE_` authorities) and `iat`/`exp`. Decoder uses zero clock skew.
+  - `JwtProperties` validates the secret is at least 32 bytes and expiry positive at startup. Dev defaults: `app.jwt.secret` (dev-only value), `app.jwt.expiration-minutes=60`.
+  - Tests do not override the JWT secret: a test-resources `application.properties` would shadow the main one, and existing tests use no profile. The dev default is used. Expired tokens are produced by the package-private `JwtService.issue(employee, issuedAt, validity)` from the test helper.
+  - `GlobalExceptionHandler` now maps `AccessDeniedException` (including `@PreAuthorize` denials thrown inside controllers) to 403 and `AuthenticationException` to 401; otherwise the catch-all would return 500. Filter-level 401/403 use `JsonErrorWriter` with `ErrorResponse`.
+  - Login failures (unknown user, wrong password, inactive) all return the same 401 message "Invalid username or password" via new `common.UnauthorizedException`. Blank username or password returns 400.
+  - `Employee` lives in package `employee` (table `employees`), `Role` enum there; `CurrentUser` (security package) exposes `id()`, `username()`, `role()`, `isAdmin()` from the JWT principal.
+  - `DefaultAdminSeeder` (ApplicationRunner) seeds admin only when the employees table is empty; credentials from `app.bootstrap.admin.*` (dev default admin / admin123).
+  - `TestUsers` (test, `@Component`, public) creates employees with unique usernames (password `TestUsers.PASSWORD`) and returns `Bearer ...` strings: `adminBearer()`, `vetBearer()`, `bearer(employee)`, `expiredBearer(employee)`. Test-only `SecurityProbeController` under `/test-security/**`.
+  - Existing INC-01 tests were adapted only by sending an ADMIN bearer header; `/actuator/env` still returns 404 for an authenticated caller.
+- Blockers: none
+
+Orchestrator: INC-02 committed after 1 attempt(s); review Medium findings: login timing side channel (BCrypt skipped for unknown/inactive user, AuthService); committed dev JWT secret and admin password defaults (consider failing startup outside dev/test in INC-15)

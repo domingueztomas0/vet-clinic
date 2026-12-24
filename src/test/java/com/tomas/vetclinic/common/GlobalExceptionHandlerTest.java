@@ -6,10 +6,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.tomas.vetclinic.security.TestUsers;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -21,9 +25,20 @@ class GlobalExceptionHandlerTest {
 	@Autowired
 	private MockMvc mockMvc;
 
+	@Autowired
+	private TestUsers testUsers;
+
+	private String bearer;
+
+	@BeforeEach
+	void createAuthenticatedUser() {
+		bearer = testUsers.adminBearer();
+	}
+
 	@Test
 	void returns400WithDetailsWhenBodyIsInvalid() throws Exception {
 		ResultActions result = mockMvc.perform(post("/test-errors/validation")
+				.header(HttpHeaders.AUTHORIZATION, bearer)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\":\"\"}"));
 
@@ -37,7 +52,9 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns400WithDetailsWhenRequestParameterViolatesConstraint() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/param-validation").param("page", "0"));
+		ResultActions result = mockMvc.perform(get("/test-errors/param-validation")
+				.header(HttpHeaders.AUTHORIZATION, bearer)
+				.param("page", "0"));
 
 		result.andExpect(status().isBadRequest());
 		assertErrorShape(result, 400, "Bad Request", "/test-errors/param-validation");
@@ -47,7 +64,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns400WhenRequiredParameterIsMissing() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/param-validation"));
+		ResultActions result = mockMvc.perform(get("/test-errors/param-validation")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isBadRequest());
 		assertErrorShape(result, 400, "Bad Request", "/test-errors/param-validation");
@@ -56,7 +74,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns400WithDetailsWhenConstraintViolationIsThrown() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/constraint-violation"));
+		ResultActions result = mockMvc.perform(get("/test-errors/constraint-violation")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isBadRequest());
 		assertErrorShape(result, 400, "Bad Request", "/test-errors/constraint-violation");
@@ -67,6 +86,7 @@ class GlobalExceptionHandlerTest {
 	@Test
 	void returns400WhenJsonBodyIsMalformed() throws Exception {
 		ResultActions result = mockMvc.perform(post("/test-errors/validation")
+				.header(HttpHeaders.AUTHORIZATION, bearer)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"name\": "));
 
@@ -78,7 +98,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns400WhenPathVariableHasWrongType() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/type-mismatch/abc"));
+		ResultActions result = mockMvc.perform(get("/test-errors/type-mismatch/abc")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isBadRequest());
 		assertErrorShape(result, 400, "Bad Request", "/test-errors/type-mismatch/abc");
@@ -87,7 +108,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns404WhenNotFoundExceptionIsThrown() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/not-found"));
+		ResultActions result = mockMvc.perform(get("/test-errors/not-found")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isNotFound());
 		assertErrorShape(result, 404, "Not Found", "/test-errors/not-found");
@@ -96,7 +118,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns404WhenNoHandlerMatchesTheUrl() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/does-not-exist"));
+		ResultActions result = mockMvc.perform(get("/test-errors/does-not-exist")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isNotFound());
 		assertErrorShape(result, 404, "Not Found", "/test-errors/does-not-exist");
@@ -104,7 +127,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns405WhenHttpMethodIsNotSupported() throws Exception {
-		ResultActions result = mockMvc.perform(post("/test-errors/not-found"));
+		ResultActions result = mockMvc.perform(post("/test-errors/not-found")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isMethodNotAllowed());
 		assertErrorShape(result, 405, "Method Not Allowed", "/test-errors/not-found");
@@ -112,7 +136,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns409WhenConflictExceptionIsThrown() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/conflict"));
+		ResultActions result = mockMvc.perform(get("/test-errors/conflict")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isConflict());
 		assertErrorShape(result, 409, "Conflict", "/test-errors/conflict");
@@ -121,7 +146,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns409WhenBusinessRuleExceptionIsThrown() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/business-rule"));
+		ResultActions result = mockMvc.perform(get("/test-errors/business-rule")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isConflict());
 		assertErrorShape(result, 409, "Conflict", "/test-errors/business-rule");
@@ -130,7 +156,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns409WithoutLeakingDatabaseDetailsOnDataIntegrityViolation() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/data-integrity"));
+		ResultActions result = mockMvc.perform(get("/test-errors/data-integrity")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isConflict());
 		assertErrorShape(result, 409, "Conflict", "/test-errors/data-integrity");
@@ -140,7 +167,8 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void returns500WithoutStackTraceOnUnexpectedError() throws Exception {
-		ResultActions result = mockMvc.perform(get("/test-errors/unexpected"));
+		ResultActions result = mockMvc.perform(get("/test-errors/unexpected")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
 
 		result.andExpect(status().isInternalServerError());
 		assertErrorShape(result, 500, "Internal Server Error", "/test-errors/unexpected");
