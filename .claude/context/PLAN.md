@@ -94,11 +94,13 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Scope:
   - `/api/employees`: `POST`, `GET /{id}`, `GET` (paginated; optional filters `role` and `active`), `PUT /{id}`, `DELETE /{id}` (deactivate, Assumption 7). All ADMIN only.
   - DTOs with Bean Validation: fullName not blank, username not blank and 3 to 50 characters, a password of at least 8 characters on create (optional on update, re-hashed if given), role required, specialization allowed only for VET (optional).
-  - A duplicate username returns 409. The response never includes the password hash.
-  - An ADMIN cannot deactivate themself (409).
+  - A duplicate username is checked explicitly in the service (`existsByUsername`, excluding the employee itself on update) and returns 409 with the message "Username already exists" or equivalent. The generic `DataIntegrityViolationException` 409 is only the race-condition fallback (INC-01 review: it gives no clear message).
+  - Response DTOs are records built from an explicit field list (id, fullName, username, role, specialization, active, createdAt). `Employee.passwordHash` has a public getter, so the entity is never serialized and the DTO never copies it. Use the existing `PasswordEncoder` bean for hashing.
+  - An ADMIN cannot deactivate themself (409), using `CurrentUser.id()`.
+  - Tests share one Spring context and database with the seeded `admin` and `TestUsers` rows, so list and filter tests create uniquely named data and never assume an empty table.
 - Completion criteria:
   - An ADMIN creates a VET and the new VET can log in via `/api/auth/login`.
-  - A blank fullName returns 400 with a `details` entry for that field. A duplicate username returns 409.
+  - A blank fullName returns 400 with a `details` entry for that field. A duplicate username returns 409 and the body `message` mentions the username.
   - A VET token on any `/api/employees` endpoint returns 403, and no token returns 401.
   - After DELETE, the employee has `active=false` and login returns 401, while GET still returns the record.
   - The response JSON contains no `passwordHash` or `password` field.
@@ -113,7 +115,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
   - `Owner` entity: fullName, unique phone, email, `deleted` flag (and optional `deletedAt`). A DB index on phone (the unique constraint plus an explicit `@Index`).
   - `/api/owners`: `POST` (ADMIN), `GET /{id}` (ADMIN and VET), `GET` list paginated (ADMIN and VET, active only), `PUT /{id}` (ADMIN), `DELETE /{id}` (ADMIN, soft delete).
   - Validation: fullName not blank, phone not blank and matching a simple phone pattern, email valid format (optional, per Assumption: nullable).
-  - A duplicate phone returns 409 (also among soft-deleted owners, because the DB constraint stays). GET of a soft-deleted owner by id returns 404. The rule-9 guard is added in INC-14, and a hook (`OwnerService.softDelete`) is prepared for it.
+  - A duplicate phone is checked explicitly in the service (a repository `existsByPhone` that also counts soft-deleted owners, excluding the owner itself on update) and returns 409 with a message naming the phone (INC-01 review: the `DataIntegrityViolationException` 409 is generic, so it is only the race fallback). GET of a soft-deleted owner by id returns 404. The rule-9 guard is added in INC-14, and a hook (`OwnerService.softDelete`) is prepared for it.
 - Completion criteria:
   - Creating an owner with a blank name returns 400. Creating one with an existing phone returns 409 with a clear message.
   - A deleted owner is absent from `GET /api/owners` and `GET /api/owners/{id}` returns 404.
@@ -129,7 +131,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Scope:
   - `Pet` entity: name, species enum (`DOG`, `CAT`, `OTHER`), breed, sex enum (`MALE`, `FEMALE`, `UNKNOWN`; recorded in Assumptions below), dateOfBirth (past or present), weight (positive), color, chipNumber (unique, nullable), `@ManyToOne` owner, `deleted` flag. Indexes on `name` and `chipNumber`.
   - Endpoints: `POST /api/owners/{ownerId}/pets` (ADMIN), `GET /api/pets/{id}` (ADMIN and VET), `GET /api/pets` (paginated, active only, optional `ownerId` filter), `GET /api/owners/{ownerId}/pets`, `PUT /api/pets/{id}` (ADMIN), `DELETE /api/pets/{id}` (ADMIN, soft delete).
-  - Creating a pet for a soft-deleted or non-existent owner returns 404. A duplicate chip number returns 409. A blank name returns 400.
+  - Creating a pet for a soft-deleted or non-existent owner returns 404. A duplicate chip number is checked explicitly in the service (`existsByChipNumber`, only when a chip is given, also counting soft-deleted pets, excluding the pet itself on update) and returns 409 with a message naming the chip number (the generic `DataIntegrityViolationException` 409 is only the race fallback). A blank name returns 400.
   - Soft-deleting an owner also hides that owner's pets from listings (pets of a deleted owner are filtered out via the owner's `deleted` flag). The pets themselves are not flagged.
   - Extra assumption recorded here: the sex values are `MALE`, `FEMALE`, `UNKNOWN`, because TASK.md does not enumerate them.
 - Completion criteria:
@@ -148,7 +150,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Scope:
   - `ServiceItem` entity (name the class to avoid clashing with Spring `@Service`; table `services`): unique code, name, durationMinutes (at least 1), price (at least 0).
   - `Medication` entity: unique SKU, name, dosageForm, purchasePrice and salePrice (at least 0).
-  - `/api/services` and `/api/medications`: full CRUD. Reads for ADMIN and VET, writes for ADMIN only. Paginated list with an optional `name` contains filter. A duplicate code or SKU returns 409. Delete of a referenced item returns 409 (Assumption 7; the reference check is wired fully in INC-12, and until then the DB FK handles it).
+  - `/api/services` and `/api/medications`: full CRUD. Reads for ADMIN and VET, writes for ADMIN only. Paginated list with an optional `name` contains filter. A duplicate code or SKU is checked explicitly in the service (excluding the item itself on update) and returns 409 with a message naming the code or SKU (the generic `DataIntegrityViolationException` 409 is only the race fallback). Delete of a referenced item returns 409 (Assumption 7; the reference check is wired fully in INC-12, and until then the DB FK handles it).
   - Price changes via PUT must not affect existing appointments (guaranteed in INC-12 by copying prices).
 - Completion criteria:
   - An ADMIN can create, read, update, list and delete both catalogs.
@@ -181,7 +183,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Depends on: INC-02
 - Scope:
   - `AuditLog` entity: entityType, entityId, action (enum or string such as `STATUS_CHANGE`, `STATUS_ROLLBACK`, `LINE_ITEM_ADDED`, `LINE_ITEM_REMOVED`, `PAYMENT_REGISTERED`), oldValue, newValue, employee (the acting employee id and username), timestamp (`Instant`). It is append-only, with no update or delete. An index on (entityType, entityId).
-  - `AuditService.record(entityType, entityId, action, oldValue, newValue)` takes the actor from `CurrentUser` and the timestamp from an injectable `Clock`. It joins the caller's transaction (`Propagation.MANDATORY` or `REQUIRED`) so that an audit entry and the change it describes commit or roll back together.
+  - `AuditService.record(entityType, entityId, action, oldValue, newValue)` takes the actor from the existing `security.CurrentUser` bean (it reads the JWT principal, so service-level tests must set a JWT-based `Authentication`) and the timestamp from an injectable `Clock`. No `Clock` bean exists yet: this increment adds one in `common` (`Clock.systemUTC()`), and INC-13 reuses it. Test support: add a helper to `TestUsers` (or a sibling in `src/test/.../security`) that runs a block with the security context set to a given employee, with a `Jwt` principal carrying the same claims as `JwtService` tokens. It joins the caller's transaction (`Propagation.MANDATORY` or `REQUIRED`) so that an audit entry and the change it describes commit or roll back together.
   - `GET /api/audit-logs` (ADMIN only), paginated, newest first, filters `entityType`, `entityId`, `action`, `employeeId`, `from` and `to`.
 - Completion criteria:
   - A test calling `AuditService.record` inside a transaction as a given user persists one row with the correct employee and a non-null timestamp.
@@ -334,10 +336,14 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
   - An authorization sweep test: for each business endpoint, no token gives 401, and an endpoint that is ADMIN-only returns 403 for a VET (a table-driven test over the endpoint list).
   - A VET isolation sweep: every appointment-scoped endpoint (read, notes, transitions, line items, prescriptions, payments, history) returns 403 or a filtered result for a VET who is not assigned.
   - An audit consistency test: after the full flow, the number of audit rows equals the number of status changes plus line-item adds and removes plus payments, each with a non-null employee and timestamp, and the audit endpoint (ADMIN) returns them filtered by `entityType` and `entityId`.
-  - Cleanup: remove the test-only controllers from INC-01 and INC-02 if they are no longer needed, check that no endpoint leaks `passwordHash`, make sure error responses never expose stack traces, and verify the H2 console is not exposed to unauthenticated users (disabled by default or secured).
+  - Cleanup: decide deliberately on the test-only `ErrorProbeController` (`/test-errors/**`) and `SecurityProbeController` (`/test-security/**`). Both live in `src/test` and are not in the jar. Remove one only if no remaining test uses it (`GlobalExceptionHandlerTest` and `SecurityIntegrationTest` do today), otherwise keep it and record the decision in PROGRESS. Check that no endpoint leaks `passwordHash`, make sure error responses never expose stack traces, and verify the H2 console is not exposed to unauthenticated users (it is disabled by default).
+  - Security hardening carried from the INC-02 review (Medium findings):
+    - Login timing side channel: `AuthService` skips BCrypt for unknown or inactive users. Always run a BCrypt match (against a precomputed dummy hash) so the response time does not reveal whether the username exists. Test: unknown and wrong-password logins both call `PasswordEncoder.matches` (verified with a spy or a counting encoder), with the same 401 body.
+    - Committed dev defaults: tests use the main `application.properties` with no profile and the dev JWT secret (they cannot override it, see PROGRESS INC-02), so the check must not depend on a test profile. Add a startup validator that fails the context when the `prod` profile is active and `app.jwt.secret` or `app.bootstrap.admin.password` still equals the committed dev default. Test: a context or unit test with the `prod` profile and default values fails, and with overridden values starts.
   - A short `README.md` section on running the app, default credentials and the main endpoints is optional, and only if requested (not required by TASK.md).
 - Completion criteria:
   - All flow tests and sweeps pass.
+  - The login timing fix and the `prod` default-secret check have the tests described above.
   - `./mvnw verify` passes on a clean checkout (`./mvnw clean verify`).
   - Starting the app (`./mvnw spring-boot:run`) and calling `GET /actuator/health` returns `UP`, and a login with the seeded ADMIN returns a token.
 - Covers: 6 (all flows), Acceptance 1 to 11 (final verification)
@@ -397,3 +403,9 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 
 | Date | Increment | Change | Reason |
 |---|---|---|---|
+| 2026-12-24 | INC-03 | Explicit duplicate-username check with a clear 409 message; DTO built from an explicit field list (no `passwordHash`); self-deactivation uses `CurrentUser.id()`; tests must not assume an empty employees table (seeded admin, shared context) | INC-01 review (generic 409 for constraint violations), `Employee.passwordHash` has a public getter, seeded admin from INC-02 |
+| 2026-12-24 | INC-04 | Explicit duplicate-phone check (counts soft-deleted owners) with a clear message | INC-01 review: `DataIntegrityViolationException` gives only a generic 409; Acceptance 4 needs a clear message |
+| 2026-12-24 | INC-05 | Explicit duplicate-chip check (counts soft-deleted pets, skipped for null chip) with a clear message | Same as INC-04 |
+| 2026-12-24 | INC-06 | Explicit duplicate code and SKU checks with a clear message | Same as INC-04 |
+| 2026-12-24 | INC-08 | Adds the `Clock` bean (none exists) and a test helper to set a JWT-based security context for service-level tests | `CurrentUser` reads the JWT principal; no `Clock` was created in INC-01 or INC-02 |
+| 2026-12-24 | INC-15 | Deliberate decision on the two test probe controllers (both still used by tests); added login timing fix and a `prod`-profile startup check for the default JWT secret and admin password, with tests | INC-02 review Medium findings; tests cannot override the JWT secret (INC-02 deviation from Assumption 2 and 19, which stay as written for history) |
