@@ -48,7 +48,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 ---
 
 ### INC-01: Foundations - error handling, configuration, health
-- Status: pending
+- Status: completed
 - Goal: Provide the consistent JSON error contract and base configuration that every later increment relies on, and expose `/actuator/health`.
 - Depends on: none
 - Scope:
