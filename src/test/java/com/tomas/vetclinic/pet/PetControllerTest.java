@@ -81,7 +81,7 @@ class PetControllerTest {
 	}
 
 	private ResultActions list(String bearer, String url) throws Exception {
-		return mockMvc.perform(get(url).param("size", "500").header(HttpHeaders.AUTHORIZATION, bearer));
+		return mockMvc.perform(get(url).param("size", "100").header(HttpHeaders.AUTHORIZATION, bearer));
 	}
 
 	@Test
@@ -214,7 +214,7 @@ class PetControllerTest {
 
 		mockMvc.perform(get("/api/pets/" + pet.getId()).header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isNotFound());
-		list(admin, "/api/pets")
+		list(admin, "/api/pets?sort=id,desc")
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[?(@.id == " + pet.getId() + ")]").isEmpty());
 		assertThat(petRepository.findById(pet.getId())).isPresent();

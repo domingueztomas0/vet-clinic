@@ -163,7 +163,8 @@ class OwnerControllerTest {
 
 		mockMvc.perform(get(BASE + "/" + owner.getId()).header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isNotFound());
-		mockMvc.perform(get(BASE).param("size", "500").header(HttpHeaders.AUTHORIZATION, admin))
+		mockMvc.perform(get(BASE).param("size", "100").param("sort", "id,desc")
+				.header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[?(@.id == " + owner.getId() + ")]").isEmpty());
 

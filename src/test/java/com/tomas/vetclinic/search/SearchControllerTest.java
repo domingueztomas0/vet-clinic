@@ -220,16 +220,28 @@ class SearchControllerTest {
 	@Test
 	void likeWildcardsInTheQueryAreTreatedAsLiterals() throws Exception {
 		String t = token();
-		saveOwner("Wildcard Owner " + t);
+		Owner owner = saveOwner("Wildcard Owner " + t);
+		Owner literal = saveOwner("Literal%Owner_" + t);
 
+		// Only the uniquely named records of this test are asserted: other tests' rows are never relied on.
 		search(testUsers.adminBearer(), "q", "%" + t)
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.owners", hasSize(0)));
+				.andExpect(jsonPath("$.owners[?(@.owner.id == " + owner.getId() + ")]").isEmpty());
 		search(testUsers.adminBearer(), "q", "Wildcard_Owner " + t)
-				.andExpect(jsonPath("$.owners", hasSize(0)));
-		search(testUsers.adminBearer(), "q", "%")
-				.andExpect(jsonPath("$.owners", hasSize(0)))
-				.andExpect(jsonPath("$.pets", hasSize(0)));
+				.andExpect(jsonPath("$.owners[?(@.owner.id == " + owner.getId() + ")]").isEmpty());
+		search(testUsers.adminBearer(), "q", "Wildcard Owner " + t)
+				.andExpect(jsonPath("$.owners[?(@.owner.id == " + owner.getId() + ")]").isNotEmpty());
+
+		// A literal percent sign and underscore in a stored name match only themselves.
+		search(testUsers.adminBearer(), "q", "Literal%Owner_" + t)
+				.andExpect(jsonPath("$.owners", hasSize(1)))
+				.andExpect(jsonPath("$.owners[0].owner.id").value(literal.getId()));
+		search(testUsers.adminBearer(), "q", "Literal_Owner%" + t)
+				.andExpect(jsonPath("$.owners[?(@.owner.id == " + literal.getId() + ")]").isEmpty());
+
+		// A lone wildcard is accepted; what it returns depends on the rest of the shared database, so it is not asserted.
+		search(testUsers.adminBearer(), "q", "%").andExpect(status().isOk());
+		search(testUsers.adminBearer(), "q", "_").andExpect(status().isOk());
 	}
 
 	@Test

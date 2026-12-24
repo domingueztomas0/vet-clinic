@@ -373,7 +373,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 5.8, 5.9, 6.6, 7 (pet history), Acceptance 9, 10 (history)
 
 ### INC-15: End-to-end flows, authorization sweep and test hygiene
-- Status: pending
+- Status: completed
 - Goal: Prove with black-box tests that the whole system satisfies the acceptance criteria together (flows, authorization, audit consistency), and clean up test-suite fragility. No new production behavior except where a sweep exposes a bug.
 - Depends on: INC-14
 - Scope:

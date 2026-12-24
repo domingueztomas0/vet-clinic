@@ -112,7 +112,7 @@ class AppointmentControllerTest {
 	}
 
 	private ResultActions list(String bearer, String... params) throws Exception {
-		var request = get("/api/appointments").param("size", "500").header(HttpHeaders.AUTHORIZATION, bearer);
+		var request = get("/api/appointments").param("size", "100").header(HttpHeaders.AUTHORIZATION, bearer);
 		for (int i = 0; i < params.length; i += 2) {
 			request.param(params[i], params[i + 1]);
 		}

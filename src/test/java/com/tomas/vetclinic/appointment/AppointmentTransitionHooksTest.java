@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
 import com.tomas.vetclinic.appointment.statemachine.TransitionContext;
 import com.tomas.vetclinic.audit.AuditService;
+import com.tomas.vetclinic.catalog.Medication;
+import com.tomas.vetclinic.catalog.MedicationRepository;
 import com.tomas.vetclinic.catalog.ServiceItem;
 import com.tomas.vetclinic.catalog.ServiceItemRepository;
 import com.tomas.vetclinic.employee.Employee;
@@ -80,6 +82,9 @@ class AppointmentTransitionHooksTest {
 
 	@Autowired
 	private ServiceItemRepository serviceItemRepository;
+
+	@Autowired
+	private MedicationRepository medicationRepository;
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
@@ -408,6 +413,39 @@ class AppointmentTransitionHooksTest {
 		assertThat(statusOf(id)).isEqualTo("READY");
 		assertThat(versionOf(id)).isEqualTo(1L);
 		assertThat(lineItemCount(id)).isZero();
+		assertThat(auditRows(id)).isEmpty();
+	}
+
+	@Test
+	void returns409AndAddsNoPrescriptionWhenAnotherChangeCommitsWhileAPrescriptionIsBeingAdded() throws Exception {
+		Long id = seed(AppointmentStatus.IN_PROGRESS).getId();
+		Medication medication = medicationRepository.save(new Medication("HOOK-" + UUID.randomUUID(), "Hook medication",
+				"tablet", new BigDecimal("1.00"), new BigDecimal("2.00")));
+		AtomicBoolean bumped = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (bumped.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> jdbcTemplate
+						.update("update appointments set version = version + 1 where id = ?", id));
+			}
+			return invocation.callRealMethod();
+		}).when(currentUser).role();
+
+		mockMvc.perform(post("/api/appointments/" + id + "/prescriptions")
+				.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(vet)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"medicationId\":" + medication.getId()
+						+ ",\"dosage\":\"1 tablet\",\"frequency\":\"daily\",\"courseDays\":5}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409))
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"))
+				.andExpect(jsonPath("$.path").value("/api/appointments/" + id + "/prescriptions"));
+
+		assertThat(bumped).isTrue();
+		assertThat(jdbcTemplate.queryForObject("select count(*) from prescriptions where appointment_id = ?",
+				Long.class, id)).isZero();
+		assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+		assertThat(versionOf(id)).isEqualTo(1L);
 		assertThat(auditRows(id)).isEmpty();
 	}
 
