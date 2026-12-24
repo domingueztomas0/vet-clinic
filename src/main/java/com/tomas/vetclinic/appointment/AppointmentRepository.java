@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
@@ -23,6 +24,16 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select a from Appointment a where a.id = :id")
 	Optional<Appointment> findByIdForVersionIncrement(@Param("id") Long id);
+
+	/**
+	 * True when a pet of the owner (soft-deleted pets included) has an appointment in one of the given statuses. The
+	 * statuses come from the state machine; no status is named in the query.
+	 */
+	@Query("""
+			select count(a) > 0 from Appointment a where a.pet.owner.id = :ownerId and a.status in :statuses
+			""")
+	boolean existsByOwnerIdAndStatusIn(@Param("ownerId") Long ownerId,
+			@Param("statuses") Collection<AppointmentStatus> statuses);
 
 	/** Every filter is optional (null means "not given"). The date range is inclusive on both ends. */
 	@EntityGraph(attributePaths = { "pet", "pet.owner", "vet", "responsibleAdmin" })

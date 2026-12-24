@@ -4,6 +4,7 @@ import java.util.Set;
 
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.OpenAppointmentChecker;
 import com.tomas.vetclinic.common.SortProperties;
 
 import org.springframework.data.domain.Page;
@@ -18,8 +19,11 @@ public class OwnerService {
 
 	private final OwnerRepository ownerRepository;
 
-	public OwnerService(OwnerRepository ownerRepository) {
+	private final OpenAppointmentChecker openAppointmentChecker;
+
+	public OwnerService(OwnerRepository ownerRepository, OpenAppointmentChecker openAppointmentChecker) {
 		this.ownerRepository = ownerRepository;
+		this.openAppointmentChecker = openAppointmentChecker;
 	}
 
 	@Transactional
@@ -58,12 +62,15 @@ public class OwnerService {
 	}
 
 	/**
-	 * Soft-deletes an owner. This is the single place where the "owner with active appointments" guard (rule 9) is
-	 * added later.
+	 * Soft-deletes an owner. Rule 9: an owner cannot be deleted while any of their pets (soft-deleted pets included)
+	 * has an appointment that is not finished, which gives a 409 and leaves the owner active.
 	 */
 	@Transactional
 	public Owner softDelete(Long id) {
 		Owner owner = get(id);
+		if (openAppointmentChecker.ownerHasOpenAppointments(id)) {
+			throw new ConflictException("Owner " + id + " has open appointments and cannot be deleted");
+		}
 		owner.markDeleted();
 		return ownerRepository.saveAndFlush(owner);
 	}

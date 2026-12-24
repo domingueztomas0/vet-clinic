@@ -65,6 +65,15 @@ public class AppointmentController {
 		return appointmentService.list(from, to, vetId, petId, status, pageable);
 	}
 
+	@GetMapping("/api/pets/{petId}/history")
+	@PreAuthorize("hasAnyRole('ADMIN', 'VET')")
+	public Page<AppointmentResponse> history(@PathVariable Long petId,
+			@PageableDefault(size = 20) @SortDefault.SortDefaults({
+					@SortDefault(sort = "dateTime", direction = Sort.Direction.DESC),
+					@SortDefault(sort = "id", direction = Sort.Direction.DESC) }) Pageable pageable) {
+		return appointmentService.history(petId, pageable);
+	}
+
 	@PostMapping("/api/appointments/{id}/transitions")
 	@PreAuthorize("hasAnyRole('ADMIN', 'VET')")
 	public AppointmentResponse transition(@PathVariable Long id, @Valid @RequestBody TransitionRequest request) {

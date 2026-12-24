@@ -353,7 +353,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Payment), 5.3, 5.4, 5.7 (payments), 6.4, 7 (payments), Acceptance 6, 7, 8 (payment part)
 
 ### INC-14: Owner soft-delete guard and pet history
-- Status: pending
+- Status: completed
 - Goal: Enforce rule 9 and make sure that history survives soft deletion, via the pet history endpoint.
 - Depends on: INC-13
 - Scope:

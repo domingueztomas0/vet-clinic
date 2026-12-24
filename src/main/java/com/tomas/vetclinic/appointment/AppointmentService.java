@@ -123,6 +123,21 @@ public class AppointmentService {
 	}
 
 	/**
+	 * The history of one pet: all its appointments, newest first by default, with the clinical notes, line items and
+	 * prescriptions of each. The pet is loaded including soft-deleted pets and pets of soft-deleted owners (404 only when
+	 * no such pet exists). A VET sees only their own appointments of the pet (Assumption 9), so the page can be empty.
+	 * The sort is validated before anything else.
+	 */
+	@Transactional(readOnly = true)
+	public Page<AppointmentResponse> history(Long petId, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
+		Pet pet = petService.getIncludingDeleted(petId);
+		Long vetId = currentUser.isAdmin() ? null : currentUser.id();
+		return appointmentRepository.search(null, null, vetId, pet.getId(), null, pageable)
+				.map(AppointmentResponse::from);
+	}
+
+	/**
 	 * Updates the clinical notes. Checks run in this order: 404 (no such appointment), 403 (not the assigned VET), 400
 	 * (no field given), 409 (status does not allow editing).
 	 */
