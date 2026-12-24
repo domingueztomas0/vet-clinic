@@ -2,13 +2,14 @@ package com.tomas.vetclinic.appointment;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.pet.Pet;
 
 /**
  * Appointment as returned by the API. The pet and owner summaries are plain values, so {@link #from} has to be called
- * inside the transaction that loaded the appointment (the pet's owner is lazy).
+ * inside the transaction that loaded the appointment (the pet's owner, the line items and the prescriptions are lazy).
  */
 public record AppointmentResponse(
 		Long id,
@@ -25,6 +26,8 @@ public record AppointmentResponse(
 		String cancellationReason,
 		BigDecimal total,
 		BigDecimal balance,
+		List<LineItemResponse> lineItems,
+		List<PrescriptionResponse> prescriptions,
 		long version) {
 
 	public record PetInfo(Long id, String name, String species, boolean deleted) {
@@ -34,6 +37,12 @@ public record AppointmentResponse(
 	}
 
 	public record EmployeeInfo(Long id, String fullName) {
+	}
+
+	/** The same response with another version number. */
+	AppointmentResponse withVersion(long newVersion) {
+		return new AppointmentResponse(id, dateTime, status, pet, owner, vet, responsibleAdminId, complaint, anamnesis,
+				diagnosis, examinationNotes, cancellationReason, total, balance, lineItems, prescriptions, newVersion);
 	}
 
 	public static AppointmentResponse from(Appointment appointment) {
@@ -46,6 +55,8 @@ public record AppointmentResponse(
 				new EmployeeInfo(vet.getId(), vet.getFullName()), appointment.getResponsibleAdmin().getId(),
 				appointment.getComplaint(), appointment.getAnamnesis(), appointment.getDiagnosis(),
 				appointment.getExaminationNotes(), appointment.getCancellationReason(), appointment.getTotal(),
-				appointment.getBalance(), appointment.getVersion());
+				appointment.getBalance(), appointment.getLineItems().stream().map(LineItemResponse::from).toList(),
+				appointment.getPrescriptions().stream().map(PrescriptionResponse::from).toList(),
+				appointment.getVersion());
 	}
 }

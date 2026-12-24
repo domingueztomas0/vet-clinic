@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -14,12 +15,15 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
 import com.tomas.vetclinic.appointment.statemachine.TransitionContext;
 import com.tomas.vetclinic.audit.AuditService;
+import com.tomas.vetclinic.catalog.ServiceItem;
+import com.tomas.vetclinic.catalog.ServiceItemRepository;
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.employee.Role;
 import com.tomas.vetclinic.owner.Owner;
@@ -71,6 +75,9 @@ class AppointmentTransitionHooksTest {
 
 	@Autowired
 	private AppointmentRepository appointmentRepository;
+
+	@Autowired
+	private ServiceItemRepository serviceItemRepository;
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
@@ -215,6 +222,106 @@ class AppointmentTransitionHooksTest {
 
 		assertThat(statusOf(id)).isEqualTo("BOOKED");
 		assertThat(versionOf(id)).isZero();
+		assertThat(auditRows(id)).isEmpty();
+	}
+
+	private ServiceItem saveService() {
+		return serviceItemRepository
+				.save(new ServiceItem("HOOK-" + UUID.randomUUID(), "Hook service", 15, new BigDecimal("25.00")));
+	}
+
+	private ResultActions addLineItem(Employee actor, Long id, ServiceItem service) throws Exception {
+		return mockMvc.perform(post("/api/appointments/" + id + "/line-items")
+				.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(actor)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"serviceId\":" + service.getId() + ",\"quantity\":2}"));
+	}
+
+	private long lineItemCount(Long id) {
+		return jdbcTemplate.queryForObject("select count(*) from line_items where appointment_id = ?", Long.class,
+				id);
+	}
+
+	private void failAuditWrites() {
+		new TransactionTemplate(transactionManager).executeWithoutResult(tx -> doThrow(
+				new IllegalStateException("audit store down")).when(auditService).record(any(), any(), any(), any(),
+						any()));
+	}
+
+	@Test
+	void anAuditFailureRollsTheLineItemAddBack() throws Exception {
+		Long id = seed(AppointmentStatus.IN_PROGRESS).getId();
+		ServiceItem service = saveService();
+		failAuditWrites();
+
+		addLineItem(vet, id, service).andExpect(status().isInternalServerError());
+
+		assertThat(lineItemCount(id)).isZero();
+		assertThat(versionOf(id)).isZero();
+		assertThat(auditRows(id)).isEmpty();
+	}
+
+	@Test
+	void anAuditFailureRollsTheLineItemRemovalBack() throws Exception {
+		Long id = seed(AppointmentStatus.IN_PROGRESS).getId();
+		addLineItem(vet, id, saveService()).andExpect(status().isCreated());
+		Long itemId = jdbcTemplate.queryForObject("select id from line_items where appointment_id = ?", Long.class,
+				id);
+		failAuditWrites();
+
+		mockMvc.perform(delete("/api/appointments/" + id + "/line-items/" + itemId).header(HttpHeaders.AUTHORIZATION,
+				testUsers.bearer(vet))).andExpect(status().isInternalServerError());
+
+		assertThat(lineItemCount(id)).isEqualTo(1L);
+		assertThat(versionOf(id)).isEqualTo(1L);
+		assertThat(auditRows(id)).hasSize(1);
+	}
+
+	@Test
+	void returns409WhenAnotherChangeCommitsWhileALineItemIsBeingAdded() throws Exception {
+		Long id = seed(AppointmentStatus.IN_PROGRESS).getId();
+		ServiceItem service = saveService();
+		AtomicBoolean bumped = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (bumped.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> jdbcTemplate
+						.update("update appointments set status = 'READY', version = version + 1 where id = ?", id));
+			}
+			return invocation.callRealMethod();
+		}).when(currentUser).role();
+
+		addLineItem(vet, id, service).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"));
+
+		assertThat(bumped).isTrue();
+		assertThat(statusOf(id)).isEqualTo("READY");
+		assertThat(versionOf(id)).isEqualTo(1L);
+		assertThat(lineItemCount(id)).isZero();
+		assertThat(auditRows(id)).isEmpty();
+	}
+
+	@Test
+	void aVersionIncrementOfALineItemChangeBetweenTheLoadAndTheFlushOfATransitionMakesItFailWith409()
+			throws Exception {
+		Long id = seed(AppointmentStatus.BOOKED).getId();
+		AtomicBoolean added = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (added.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> appointmentRepository.findByIdForVersionIncrement(id)
+						.orElseThrow());
+			}
+			return invocation.callRealMethod();
+		}).when(currentUser).role();
+
+		transition(admin, id, AppointmentStatus.CHECKED_IN, null).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"));
+
+		assertThat(added).isTrue();
+		assertThat(statusOf(id)).isEqualTo("BOOKED");
+		assertThat(versionOf(id)).isEqualTo(1L);
 		assertThat(auditRows(id)).isEmpty();
 	}
 

@@ -1,15 +1,28 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
+
+import jakarta.persistence.LockModeType;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface AppointmentRepository extends JpaRepository<Appointment, Long> {
+
+	/**
+	 * Loads the appointment and forces a version increment when the transaction commits, even though the appointment
+	 * row itself is not changed (child rows of an inverse collection do not bump the parent's version). A concurrent
+	 * transition or payment on the same appointment then fails with an optimistic-lock error.
+	 */
+	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
+	@Query("select a from Appointment a where a.id = :id")
+	Optional<Appointment> findByIdForVersionIncrement(@Param("id") Long id);
 
 	/** Every filter is optional (null means "not given"). The date range is inclusive on both ends. */
 	@EntityGraph(attributePaths = { "pet", "pet.owner", "vet", "responsibleAdmin" })

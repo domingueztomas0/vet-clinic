@@ -3,6 +3,8 @@ package com.tomas.vetclinic.catalog;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface ServiceItemRepository extends JpaRepository<ServiceItem, Long> {
 
@@ -11,4 +13,14 @@ public interface ServiceItemRepository extends JpaRepository<ServiceItem, Long> 
 	boolean existsByCodeAndIdNot(String code, Long id);
 
 	Page<ServiceItem> findByNameContainingIgnoreCase(String name, Pageable pageable);
+
+	/**
+	 * True when a line item uses the service. The entity is named in the query only, so the catalog package has no
+	 * compile-time dependency on the appointment package.
+	 */
+	@Query("""
+			select exists (select 1 from LineItem li where li.service.id = :id)
+			from ServiceItem s where s.id = :id
+			""")
+	boolean isReferenced(@Param("id") Long id);
 }

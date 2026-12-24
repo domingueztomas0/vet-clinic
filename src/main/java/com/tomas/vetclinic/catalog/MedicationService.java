@@ -66,20 +66,26 @@ public class MedicationService {
 	}
 
 	/**
-	 * Hard-deletes a medication. When line items or prescriptions reference it, the foreign key rejects the delete
-	 * and the result is a 409 (the explicit reference check is wired together with those entities).
+	 * Hard-deletes a medication. A medication used by a line item or a prescription answers 409 (checked explicitly
+	 * first). The foreign key stays as the fallback for a row added between the check and the delete.
 	 */
 	@Transactional
 	public void delete(Long id) {
 		Medication medication = get(id);
+		if (medicationRepository.isReferenced(id)) {
+			throw referenced(medication);
+		}
 		try {
 			medicationRepository.delete(medication);
 			medicationRepository.flush();
 		}
 		catch (DataIntegrityViolationException ex) {
-			throw new ConflictException(
-					"Medication " + medication.getSku() + " is referenced and cannot be deleted");
+			throw referenced(medication);
 		}
+	}
+
+	private ConflictException referenced(Medication medication) {
+		return new ConflictException("Medication " + medication.getSku() + " is referenced and cannot be deleted");
 	}
 
 	private ConflictException skuExists(String sku) {

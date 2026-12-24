@@ -64,19 +64,26 @@ public class ServiceItemService {
 	}
 
 	/**
-	 * Hard-deletes a service. When line items reference it, the foreign key rejects the delete and the result is a 409
-	 * (the explicit reference check is wired together with line items).
+	 * Hard-deletes a service. A service used by a line item answers 409 (checked explicitly first). The foreign key
+	 * stays as the fallback for a line item added between the check and the delete.
 	 */
 	@Transactional
 	public void delete(Long id) {
 		ServiceItem item = get(id);
+		if (serviceItemRepository.isReferenced(id)) {
+			throw referenced(item);
+		}
 		try {
 			serviceItemRepository.delete(item);
 			serviceItemRepository.flush();
 		}
 		catch (DataIntegrityViolationException ex) {
-			throw new ConflictException("Service " + item.getCode() + " is referenced and cannot be deleted");
+			throw referenced(item);
 		}
+	}
+
+	private ConflictException referenced(ServiceItem item) {
+		return new ConflictException("Service " + item.getCode() + " is referenced and cannot be deleted");
 	}
 
 	private ConflictException codeExists(String code) {

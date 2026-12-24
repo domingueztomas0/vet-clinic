@@ -12,6 +12,7 @@ import org.springframework.data.web.SortDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,8 +27,11 @@ public class AppointmentController {
 
 	private final AppointmentService appointmentService;
 
-	public AppointmentController(AppointmentService appointmentService) {
+	private final AppointmentItemService itemService;
+
+	public AppointmentController(AppointmentService appointmentService, AppointmentItemService itemService) {
 		this.appointmentService = appointmentService;
+		this.itemService = itemService;
 	}
 
 	@PostMapping("/api/appointments")
@@ -67,5 +71,31 @@ public class AppointmentController {
 	public AppointmentResponse updateClinicalNotes(@PathVariable Long id,
 			@Valid @RequestBody ClinicalNotesRequest request) {
 		return appointmentService.updateClinicalNotes(id, request);
+	}
+
+	@PostMapping("/api/appointments/{id}/line-items")
+	@PreAuthorize("hasRole('VET')")
+	@ResponseStatus(HttpStatus.CREATED)
+	public AppointmentResponse addLineItem(@PathVariable Long id, @Valid @RequestBody LineItemRequest request) {
+		return itemService.addLineItem(id, request);
+	}
+
+	@DeleteMapping("/api/appointments/{id}/line-items/{itemId}")
+	@PreAuthorize("hasRole('VET')")
+	public AppointmentResponse removeLineItem(@PathVariable Long id, @PathVariable Long itemId) {
+		return itemService.removeLineItem(id, itemId);
+	}
+
+	@PostMapping("/api/appointments/{id}/prescriptions")
+	@PreAuthorize("hasRole('VET')")
+	@ResponseStatus(HttpStatus.CREATED)
+	public AppointmentResponse addPrescription(@PathVariable Long id, @Valid @RequestBody PrescriptionRequest request) {
+		return itemService.addPrescription(id, request);
+	}
+
+	@DeleteMapping("/api/appointments/{id}/prescriptions/{prescriptionId}")
+	@PreAuthorize("hasRole('VET')")
+	public AppointmentResponse removePrescription(@PathVariable Long id, @PathVariable Long prescriptionId) {
+		return itemService.removePrescription(id, prescriptionId);
 	}
 }

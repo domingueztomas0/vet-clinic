@@ -2,11 +2,17 @@ package com.tomas.vetclinic.appointment;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
+import com.tomas.vetclinic.catalog.Medication;
+import com.tomas.vetclinic.catalog.ServiceItem;
 import com.tomas.vetclinic.common.BaseEntity;
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.pet.Pet;
 
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -15,12 +21,15 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 /**
- * A visit of a pet to a vet. Line items, prescriptions and payments are added as collections by the increments that
- * introduce those entities; until then {@link #getTotal()} and {@link #getBalance()} are zero.
+ * A visit of a pet to a vet. The total and the balance are derived from the line items (and later the payments), never
+ * stored. Adding a child to an inverse collection does not change the appointment row, so the services that edit line
+ * items force a version increment through the repository.
  */
 @Entity
 @Table(name = "appointments",
@@ -31,6 +40,8 @@ import jakarta.persistence.Version;
 public class Appointment extends BaseEntity {
 
 	static final int TEXT_LENGTH = 4000;
+
+	private static final BigDecimal ZERO = new BigDecimal("0.00");
 
 	@Column(name = "date_time", nullable = false)
 	private LocalDateTime dateTime;
@@ -68,6 +79,14 @@ public class Appointment extends BaseEntity {
 
 	@Version
 	private long version;
+
+	@OneToMany(mappedBy = "appointment", cascade = CascadeType.ALL, orphanRemoval = true)
+	@OrderBy("id")
+	private List<LineItem> lineItems = new ArrayList<>();
+
+	@OneToMany(mappedBy = "appointment", cascade = CascadeType.ALL, orphanRemoval = true)
+	@OrderBy("id")
+	private List<Prescription> prescriptions = new ArrayList<>();
 
 	protected Appointment() {
 	}
@@ -145,13 +164,55 @@ public class Appointment extends BaseEntity {
 		return version;
 	}
 
-	/** Sum of the line items. Always zero until line items exist. */
-	public BigDecimal getTotal() {
-		return new BigDecimal("0.00");
+	public List<LineItem> getLineItems() {
+		return Collections.unmodifiableList(lineItems);
 	}
 
-	/** Total minus the payments. Always zero until line items and payments exist. */
+	public List<Prescription> getPrescriptions() {
+		return Collections.unmodifiableList(prescriptions);
+	}
+
+	/** Adds a line item for the service, priced at the current price of the service. */
+	LineItem addServiceLineItem(ServiceItem service, int quantity, Employee performer) {
+		LineItem item = LineItem.ofService(this, service, quantity, performer);
+		lineItems.add(item);
+		return item;
+	}
+
+	/** Adds a line item for the medication, priced at the current sale price of the medication. */
+	LineItem addMedicationLineItem(Medication medication, int quantity, Employee performer) {
+		LineItem item = LineItem.ofMedication(this, medication, quantity, performer);
+		lineItems.add(item);
+		return item;
+	}
+
+	/** Removes the line item with the given id and returns whether it belonged to this appointment. */
+	boolean removeLineItem(Long itemId) {
+		return lineItems.removeIf(item -> item.getId().equals(itemId));
+	}
+
+	Prescription addPrescription(Medication medication, String dosage, String frequency, int courseDays) {
+		Prescription prescription = new Prescription(this, medication, dosage, frequency, courseDays);
+		prescriptions.add(prescription);
+		return prescription;
+	}
+
+	/** Removes the prescription with the given id and returns whether it belonged to this appointment. */
+	boolean removePrescription(Long prescriptionId) {
+		return prescriptions.removeIf(prescription -> prescription.getId().equals(prescriptionId));
+	}
+
+	/** Sum of quantity times unit price over the line items, at scale 2 (zero without line items). */
+	public BigDecimal getTotal() {
+		return lineItems.stream().map(LineItem::getLineTotal).reduce(ZERO, BigDecimal::add);
+	}
+
+	/** Total minus the payments, at scale 2. Payments are subtracted once they exist. */
 	public BigDecimal getBalance() {
-		return new BigDecimal("0.00");
+		return getTotal().subtract(paidAmount());
+	}
+
+	private BigDecimal paidAmount() {
+		return ZERO;
 	}
 }
