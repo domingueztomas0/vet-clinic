@@ -88,7 +88,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 2 (roles), 7 (authentication endpoint), 8 (Spring Security JWT), Acceptance 2, 3
 
 ### INC-03: Employee CRUD
-- Status: pending
+- Status: completed
 - Goal: Let ADMIN manage clinic staff accounts.
 - Depends on: INC-02
 - Scope:

@@ -67,3 +67,30 @@ Orchestrator: INC-01 committed after 1 attempt(s); review Medium findings: none
 - Blockers: none
 
 Orchestrator: INC-02 committed after 1 attempt(s); review Medium findings: login timing side channel (BCrypt skipped for unknown/inactive user, AuthService); committed dev JWT secret and admin password defaults (consider failing startup outside dev/test in INC-15)
+
+## INC-03: Employee CRUD
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/employee/EmployeeController.java, EmployeeService.java, EmployeeResponse.java, CreateEmployeeRequest.java, UpdateEmployeeRequest.java, SpecializationRule.java (new)
+  - src/main/java/com/tomas/vetclinic/employee/EmployeeRepository.java (added `existsByUsernameAndIdNot`, filtered `search` query)
+  - src/test/java/com/tomas/vetclinic/employee/EmployeeControllerTest.java (new)
+- Tests run:
+  - `./mvnw test -Dtest=EmployeeControllerTest`: 19 tests, 0 failures
+  - `./mvnw verify`: 53 tests, 0 failures, BUILD SUCCESS
+- Completion criteria:
+  - [x] An ADMIN creates a VET and the new VET can log in (evidence: EmployeeControllerTest.adminCreatesVetWhoCanThenLogIn)
+  - [x] Blank fullName returns 400 with a `details` entry for that field; duplicate username returns 409 mentioning the username (evidence: returns400WithFieldDetailWhenFullNameIsBlank, returns409MentioningUsernameWhenUsernameAlreadyExists)
+  - [x] VET token on any `/api/employees` endpoint returns 403, no token returns 401 (evidence: returns403OnEveryEmployeeEndpointForVetToken, returns401OnEveryEmployeeEndpointWithoutToken)
+  - [x] After DELETE the employee has `active=false`, login returns 401, GET still returns the record (evidence: deleteDeactivatesEmployeeWhoCanNoLongerLogInButRemainsReadable)
+  - [x] Response JSON contains no `passwordHash` or `password` (evidence: responsesNeverContainPasswordFields; also persistedPasswordIsHashedNotPlain)
+  - [x] ./mvnw verify passes (evidence: 53 tests, 0 failures)
+- Decisions:
+  - Self-deactivation guard throws `BusinessRuleException` (409) and is applied to DELETE and to PUT with `active=false`. `UpdateEmployeeRequest` has an optional `active` Boolean (null keeps current) so an inactive employee can be reactivated; this goes slightly beyond the listed scope, and no other endpoint reactivates.
+  - "Specialization only for VET" is a `@AssertTrue` on both request records (shared `SpecializationRule`), so a violation returns 400 with `details[].field = "specializationAllowed"`. Blank specialization is stored as null.
+  - Password max length 72 (BCrypt input limit) and fullName/specialization max 255 were added as validation bounds.
+  - DELETE returns 200 with the deactivated employee body, not 204.
+  - Authorization via class-level `@PreAuthorize("hasRole('ADMIN')")` on the controller; the list is sorted by id by default (`@PageableDefault(size = 20, sort = "id")`) and filters use one JPQL query with nullable parameters.
+  - Spring Data logs a WARN that serializing `PageImpl` as-is has no stable JSON guarantee. The shape (`content`, `totalElements`, ...) follows Assumption 6; a later increment may switch to `VIA_DTO` page serialization for all lists if wanted.
+- Blockers: none
+
+Orchestrator: INC-03 committed after 1 attempt(s); review Medium findings: (1) PUT lets an ADMIN change their own role or username, so the system could end up with no active ADMIN (candidate for INC-15 hardening); (2) raw `Page<...>` list serialization logs a Spring Data WARN, decide the page serialization approach once before INC-04
