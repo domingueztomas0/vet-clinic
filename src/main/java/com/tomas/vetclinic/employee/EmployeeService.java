@@ -1,8 +1,11 @@
 package com.tomas.vetclinic.employee;
 
+import java.util.Set;
+
 import com.tomas.vetclinic.common.BusinessRuleException;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.SortProperties;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -14,6 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class EmployeeService {
 
 	static final String USERNAME_EXISTS = "Username already exists";
+
+	private static final Set<String> SORTABLE = Set.of("id", "fullName", "username", "role", "specialization",
+			"active", "createdAt");
 
 	private final EmployeeRepository employeeRepository;
 	private final PasswordEncoder passwordEncoder;
@@ -41,6 +47,7 @@ public class EmployeeService {
 
 	@Transactional(readOnly = true)
 	public Page<Employee> list(Role role, Boolean active, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		return employeeRepository.search(role, active, pageable);
 	}
 

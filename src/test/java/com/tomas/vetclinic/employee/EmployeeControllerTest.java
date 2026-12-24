@@ -307,7 +307,8 @@ class EmployeeControllerTest {
 		Employee adminEmployee = employeeRepository.save(new Employee(marker + " admin", Role.ADMIN, null,
 				unique("la"), passwordEncoder.encode(TestUsers.PASSWORD), true));
 
-		mockMvc.perform(get(BASE).param("role", "VET").param("active", "false").param("size", "200")
+		mockMvc.perform(get(BASE).param("role", "VET").param("active", "false").param("size", "100")
+				.param("sort", "id,desc")
 				.header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[*].id").value(hasItem(inactiveVet.getId().intValue())))
@@ -316,13 +317,13 @@ class EmployeeControllerTest {
 				.andExpect(jsonPath("$.content[?(@.role != 'VET')]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.active != false)]").isEmpty());
 
-		mockMvc.perform(get(BASE).param("role", "ADMIN").param("size", "200")
+		mockMvc.perform(get(BASE).param("role", "ADMIN").param("size", "100").param("sort", "id,desc")
 				.header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[*].id").value(hasItem(adminEmployee.getId().intValue())))
 				.andExpect(jsonPath("$.content[?(@.role != 'ADMIN')]").isEmpty());
 
-		mockMvc.perform(get(BASE).param("active", "true").param("size", "200")
+		mockMvc.perform(get(BASE).param("active", "true").param("size", "100").param("sort", "id,desc")
 				.header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[*].id").value(hasItem(activeVet.getId().intValue())))

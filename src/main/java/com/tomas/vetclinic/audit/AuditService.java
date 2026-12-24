@@ -2,8 +2,10 @@ package com.tomas.vetclinic.audit;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Set;
 
 import com.tomas.vetclinic.common.BadRequestException;
+import com.tomas.vetclinic.common.SortProperties;
 import com.tomas.vetclinic.security.CurrentUser;
 
 import org.springframework.data.domain.Page;
@@ -14,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuditService {
+
+	private static final Set<String> SORTABLE = Set.of("id", "entityType", "entityId", "action", "employeeId",
+			"employeeUsername", "timestamp");
 
 	private final AuditLogRepository auditLogRepository;
 	private final CurrentUser currentUser;
@@ -38,6 +43,7 @@ public class AuditService {
 	@Transactional(readOnly = true)
 	public Page<AuditLog> search(String entityType, Long entityId, AuditAction action, Long employeeId, Instant from,
 			Instant to, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		if (from != null && to != null && from.isAfter(to)) {
 			throw new BadRequestException("'from' must not be after 'to'");
 		}

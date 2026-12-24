@@ -1,7 +1,10 @@
 package com.tomas.vetclinic.owner;
 
+import java.util.Set;
+
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.SortProperties;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -10,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class OwnerService {
+
+	private static final Set<String> SORTABLE = Set.of("id", "fullName", "phone", "email", "createdAt");
 
 	private final OwnerRepository ownerRepository;
 
@@ -35,6 +40,7 @@ public class OwnerService {
 
 	@Transactional(readOnly = true)
 	public Page<Owner> list(Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		return ownerRepository.findByDeletedFalse(pageable);
 	}
 

@@ -1,7 +1,10 @@
 package com.tomas.vetclinic.pet;
 
+import java.util.Set;
+
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.SortProperties;
 import com.tomas.vetclinic.owner.Owner;
 import com.tomas.vetclinic.owner.OwnerService;
 
@@ -12,6 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PetService {
+
+	private static final Set<String> SORTABLE = Set.of("id", "name", "species", "breed", "sex", "dateOfBirth",
+			"weight", "color", "chipNumber", "owner.id", "createdAt");
 
 	private final PetRepository petRepository;
 
@@ -54,6 +60,7 @@ public class PetService {
 	/** Lists active pets of active owners, optionally restricted to one owner. */
 	@Transactional(readOnly = true)
 	public Page<Pet> list(Long ownerId, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		if (ownerId == null) {
 			return petRepository.findByDeletedFalseAndOwnerDeletedFalse(pageable);
 		}

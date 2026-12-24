@@ -9,6 +9,8 @@ import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -94,6 +96,26 @@ public class GlobalExceptionHandler {
 			HttpServletRequest request) {
 		log.warn("Data integrity violation on {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
 		return build(HttpStatus.CONFLICT, "The operation conflicts with existing data", request, List.of());
+	}
+
+	/**
+	 * Backstop for a sort property Spring Data cannot resolve. The endpoints check an allow-list first
+	 * ({@link SortProperties}), so this only fires for a list that forgot to. Only this sort-related case is mapped,
+	 * never other data-access exceptions.
+	 */
+	@ExceptionHandler(PropertyReferenceException.class)
+	public ResponseEntity<ErrorResponse> handleUnknownSortProperty(PropertyReferenceException ex,
+			HttpServletRequest request) {
+		return build(HttpStatus.BAD_REQUEST, "Cannot sort by '" + ex.getPropertyName() + "'", request, List.of());
+	}
+
+	@ExceptionHandler(InvalidDataAccessApiUsageException.class)
+	public ResponseEntity<ErrorResponse> handleInvalidDataAccessUsage(InvalidDataAccessApiUsageException ex,
+			HttpServletRequest request) {
+		if (ex.getCause() instanceof PropertyReferenceException cause) {
+			return handleUnknownSortProperty(cause, request);
+		}
+		return handleUnexpected(ex, request);
 	}
 
 	@ExceptionHandler(AccessDeniedException.class)

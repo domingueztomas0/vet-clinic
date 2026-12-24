@@ -8,6 +8,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.core.PropertyReferenceException;
+import org.springframework.data.core.TypeInformation;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -65,6 +67,22 @@ class ErrorProbeController {
 	@GetMapping("/data-integrity")
 	String dataIntegrity() {
 		throw new DataIntegrityViolationException("Unique index violated: SECRET_TABLE(CHIP)");
+	}
+
+	@GetMapping("/unknown-sort-property")
+	String unknownSortProperty() {
+		throw new PropertyReferenceException("bogus", TypeInformation.of(Payload.class), java.util.List.of());
+	}
+
+	@GetMapping("/wrapped-unknown-sort-property")
+	String wrappedUnknownSortProperty() {
+		throw new org.springframework.dao.InvalidDataAccessApiUsageException("wrapped",
+				new PropertyReferenceException("bogus", TypeInformation.of(Payload.class), java.util.List.of()));
+	}
+
+	@GetMapping("/invalid-data-access-usage")
+	String invalidDataAccessUsage() {
+		throw new org.springframework.dao.InvalidDataAccessApiUsageException("server bug with internal details");
 	}
 
 	@GetMapping("/unexpected")

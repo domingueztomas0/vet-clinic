@@ -237,12 +237,13 @@ class PetControllerTest {
 		Pet pet = savePet(owner);
 		Owner other = saveOwner();
 		Pet otherPet = savePet(other);
-		list(admin, "/api/pets").andExpect(jsonPath("$.content[?(@.id == " + pet.getId() + ")]").isNotEmpty());
+		list(admin, "/api/pets?sort=id,desc")
+				.andExpect(jsonPath("$.content[?(@.id == " + pet.getId() + ")]").isNotEmpty());
 
 		owner.markDeleted();
 		ownerRepository.save(owner);
 
-		list(admin, "/api/pets")
+		list(admin, "/api/pets?sort=id,desc")
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[?(@.id == " + pet.getId() + ")]").isEmpty())
 				.andExpect(jsonPath("$.content[?(@.id == " + otherPet.getId() + ")]").isNotEmpty());

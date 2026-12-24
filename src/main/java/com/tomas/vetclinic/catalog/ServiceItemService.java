@@ -1,7 +1,10 @@
 package com.tomas.vetclinic.catalog;
 
+import java.util.Set;
+
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.SortProperties;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -11,6 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ServiceItemService {
+
+	private static final Set<String> SORTABLE = Set.of("id", "code", "name", "durationMinutes", "price", "createdAt");
 
 	private final ServiceItemRepository serviceItemRepository;
 
@@ -37,6 +42,7 @@ public class ServiceItemService {
 	/** Lists services, optionally keeping only those whose name contains the given text (case-insensitive). */
 	@Transactional(readOnly = true)
 	public Page<ServiceItem> list(String name, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		if (name == null || name.isBlank()) {
 			return serviceItemRepository.findAll(pageable);
 		}

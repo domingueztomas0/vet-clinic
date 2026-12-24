@@ -298,7 +298,7 @@ class AppointmentControllerTest {
 		Appointment ofA = saveAppointment(savePet(), testUsers.createVet());
 		Appointment ofB = saveAppointment(savePet(), testUsers.createVet());
 
-		list(testUsers.adminBearer())
+		list(testUsers.adminBearer(), "sort", "id,desc")
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content[*].id", hasItem(ofA.getId().intValue())))
 				.andExpect(jsonPath("$.content[*].id", hasItem(ofB.getId().intValue())));

@@ -166,6 +166,37 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void returns400NamingThePropertyWhenSpringDataCannotResolveASortProperty() throws Exception {
+		ResultActions result = mockMvc.perform(get("/test-errors/unknown-sort-property")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
+
+		result.andExpect(status().isBadRequest());
+		assertErrorShape(result, 400, "Bad Request", "/test-errors/unknown-sort-property");
+		result.andExpect(jsonPath("$.message").value("Cannot sort by 'bogus'"));
+	}
+
+	@Test
+	void returns400WhenTheUnknownSortPropertyIsWrappedInInvalidDataAccessApiUsageException() throws Exception {
+		ResultActions result = mockMvc.perform(get("/test-errors/wrapped-unknown-sort-property")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
+
+		result.andExpect(status().isBadRequest());
+		assertErrorShape(result, 400, "Bad Request", "/test-errors/wrapped-unknown-sort-property");
+		result.andExpect(jsonPath("$.message").value("Cannot sort by 'bogus'"));
+	}
+
+	@Test
+	void keepsReturning500ForAnInvalidDataAccessUsageThatIsNotASortProblem() throws Exception {
+		ResultActions result = mockMvc.perform(get("/test-errors/invalid-data-access-usage")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
+
+		result.andExpect(status().isInternalServerError());
+		assertErrorShape(result, 500, "Internal Server Error", "/test-errors/invalid-data-access-usage");
+		result.andExpect(jsonPath("$.message").value("Unexpected internal error"))
+				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("internal details"))));
+	}
+
+	@Test
 	void returns500WithoutStackTraceOnUnexpectedError() throws Exception {
 		ResultActions result = mockMvc.perform(get("/test-errors/unexpected")
 				.header(HttpHeaders.AUTHORIZATION, bearer));

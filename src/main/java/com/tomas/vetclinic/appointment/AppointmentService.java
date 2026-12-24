@@ -1,11 +1,13 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.Set;
 
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
 import com.tomas.vetclinic.common.BadRequestException;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
+import com.tomas.vetclinic.common.SortProperties;
 import com.tomas.vetclinic.employee.Employee;
 import com.tomas.vetclinic.employee.EmployeeService;
 import com.tomas.vetclinic.employee.Role;
@@ -28,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AppointmentService {
+
+	private static final Set<String> SORTABLE = Set.of("id", "dateTime", "status", "createdAt");
 
 	private final AppointmentRepository appointmentRepository;
 
@@ -87,6 +91,7 @@ public class AppointmentService {
 	@Transactional(readOnly = true)
 	public Page<AppointmentResponse> list(LocalDateTime from, LocalDateTime to, Long vetId, Long petId,
 			AppointmentStatus status, Pageable pageable) {
+		SortProperties.validate(pageable, SORTABLE);
 		Long effectiveVetId = vetId;
 		if (!currentUser.isAdmin()) {
 			Long ownId = currentUser.id();

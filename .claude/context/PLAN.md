@@ -253,7 +253,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 4 (all edges), 5.1, 5.2, 5.5 (status set), 8 (state machine unit tests for every allowed and forbidden transition), Acceptance 5 (logic), 6 (logic)
 
 ### INC-10a: Paging and sorting hardening for all list endpoints
-- Status: pending
+- Status: completed
 - Goal: Make a client-supplied `?sort=` or `?size=` safe on every paginated endpoint before the transition work starts (flagged in the INC-05, INC-08 and INC-09 reviews; moved here from INC-15 because it is a small change in the same `GlobalExceptionHandler`, and every later list or history endpoint then inherits it).
 - Depends on: INC-09
 - Scope:
