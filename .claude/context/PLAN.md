@@ -13,7 +13,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 3. Passwords are hashed with BCrypt. A default ADMIN is seeded at startup only when no employee exists, with credentials from properties (dev default `admin` / `admin123`). This is needed so the system can be bootstrapped, and it is not a new feature. Test profiles seed their own users.
 4. Error JSON format for all errors: `{ "timestamp", "status", "error", "message", "path", "details": [ {"field","message"} ] }`. Mapping: 400 validation or malformed input, 401 unauthenticated, 403 forbidden, 404 not found, 409 business rule violation, invalid transition, or unique constraint conflict.
 5. Money is `BigDecimal` with precision 12, scale 2. Appointment date and time is a `LocalDateTime`. Audit timestamps are `Instant`. The schema uses only portable types (no H2-specific SQL). `spring.jpa.hibernate.ddl-auto=create-drop` is used for H2 dev and tests, with no migration tool.
-6. Lists are paginated (Spring `Pageable`, default size 20) and return `Page` JSON. Filters are optional query parameters.
+6. Lists are paginated (Spring `Pageable`, default size 20). Controllers keep returning Spring Data `Page<Dto>`, serialized once for all lists with `PageSerializationMode.VIA_DTO` (enabled in INC-04), giving the stable JSON shape `{ "content": [...], "page": { "size", "number", "totalElements", "totalPages" } }`. Filters are optional query parameters.
 7. DELETE semantics:
    - Owner and pet: soft delete.
    - Employee: deactivate (`active=false`). Inactive employees cannot log in, and their historical appointments are kept.
@@ -110,15 +110,18 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 ### INC-04: Owner CRUD with soft delete
 - Status: pending
 - Goal: Manage clients (pet owners) with unique phone, validation and soft deletion.
-- Depends on: INC-02
+- Depends on: INC-02, INC-03
 - Scope:
+  - Page serialization, decided once for every list endpoint (INC-03 left a raw `Page` that logs a Spring Data WARN). Add a config class in `common` (for example `WebConfig`) annotated `@EnableSpringDataWebSupport(pageSerializationMode = PageSerializationMode.VIA_DTO)`. Controllers keep returning `Page<Dto>`, with no custom `PageResponse` type. Adapt the committed `GET /api/employees` tests in `EmployeeControllerTest` to the new JSON shape (`content` and `page.totalElements`, per Assumption 6). Later list increments follow this shape and need no extra work.
+  - Convention for soft delete, same as INC-03 employee DELETE: `DELETE /api/owners/{id}` returns 200 with the deactivated (deleted) owner body, not 204.
   - `Owner` entity: fullName, unique phone, email, `deleted` flag (and optional `deletedAt`). A DB index on phone (the unique constraint plus an explicit `@Index`).
   - `/api/owners`: `POST` (ADMIN), `GET /{id}` (ADMIN and VET), `GET` list paginated (ADMIN and VET, active only), `PUT /{id}` (ADMIN), `DELETE /{id}` (ADMIN, soft delete).
   - Validation: fullName not blank, phone not blank and matching a simple phone pattern, email valid format (optional, per Assumption: nullable).
   - A duplicate phone is checked explicitly in the service (a repository `existsByPhone` that also counts soft-deleted owners, excluding the owner itself on update) and returns 409 with a message naming the phone (INC-01 review: the `DataIntegrityViolationException` 409 is generic, so it is only the race fallback). GET of a soft-deleted owner by id returns 404. The rule-9 guard is added in INC-14, and a hook (`OwnerService.softDelete`) is prepared for it.
 - Completion criteria:
+  - `GET /api/employees` and `GET /api/owners` return JSON with `content` and `page.totalElements`, `page.totalPages`, `page.size` and `page.number` (asserted in tests), and the Spring Data "PageImpl ... no stable JSON" WARN is no longer logged (the shape test proves `VIA_DTO` is active).
   - Creating an owner with a blank name returns 400. Creating one with an existing phone returns 409 with a clear message.
-  - A deleted owner is absent from `GET /api/owners` and `GET /api/owners/{id}` returns 404.
+  - `DELETE /api/owners/{id}` returns 200 with the owner body, and a deleted owner is absent from `GET /api/owners` and `GET /api/owners/{id}` returns 404.
   - A VET can GET but gets 403 on POST, PUT and DELETE.
   - The unique and index constraints on phone exist (verified by a repository test that saves two owners with the same phone and expects `DataIntegrityViolationException`).
   - `./mvnw verify` passes.
@@ -130,13 +133,13 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Depends on: INC-04
 - Scope:
   - `Pet` entity: name, species enum (`DOG`, `CAT`, `OTHER`), breed, sex enum (`MALE`, `FEMALE`, `UNKNOWN`; recorded in Assumptions below), dateOfBirth (past or present), weight (positive), color, chipNumber (unique, nullable), `@ManyToOne` owner, `deleted` flag. Indexes on `name` and `chipNumber`.
-  - Endpoints: `POST /api/owners/{ownerId}/pets` (ADMIN), `GET /api/pets/{id}` (ADMIN and VET), `GET /api/pets` (paginated, active only, optional `ownerId` filter), `GET /api/owners/{ownerId}/pets`, `PUT /api/pets/{id}` (ADMIN), `DELETE /api/pets/{id}` (ADMIN, soft delete).
+  - Endpoints: `POST /api/owners/{ownerId}/pets` (ADMIN), `GET /api/pets/{id}` (ADMIN and VET), `GET /api/pets` (paginated, active only, optional `ownerId` filter), `GET /api/owners/{ownerId}/pets`, `PUT /api/pets/{id}` (ADMIN), `DELETE /api/pets/{id}` (ADMIN, soft delete, answered with 200 and the pet body like INC-03 and INC-04, not 204).
   - Creating a pet for a soft-deleted or non-existent owner returns 404. A duplicate chip number is checked explicitly in the service (`existsByChipNumber`, only when a chip is given, also counting soft-deleted pets, excluding the pet itself on update) and returns 409 with a message naming the chip number (the generic `DataIntegrityViolationException` 409 is only the race fallback). A blank name returns 400.
   - Soft-deleting an owner also hides that owner's pets from listings (pets of a deleted owner are filtered out via the owner's `deleted` flag). The pets themselves are not flagged.
   - Extra assumption recorded here: the sex values are `MALE`, `FEMALE`, `UNKNOWN`, because TASK.md does not enumerate them.
 - Completion criteria:
   - Creating a pet with a blank name returns 400, and one with a duplicate chip number returns 409. Two pets with a null chip number are both accepted.
-  - A deleted pet is not in `GET /api/pets` and `GET /api/pets/{id}` returns 404.
+  - `DELETE /api/pets/{id}` returns 200 with the pet body. A deleted pet is not in `GET /api/pets` and `GET /api/pets/{id}` returns 404.
   - The pets of a soft-deleted owner are not returned by the listing.
   - A VET gets 403 on POST, PUT and DELETE.
   - A repository test confirms the indexes exist (via JPA metadata or the `INFORMATION_SCHEMA`) for `pet.name` and `pet.chip_number`.
@@ -320,7 +323,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
   - Confirm that `GET /api/appointments` and `GET /api/appointments/{id}` still return appointments whose pet or owner is soft-deleted, with the pet and owner summaries populated.
 - Completion criteria:
   - Soft-deleting an owner whose pet has a BOOKED, CHECKED_IN, IN_PROGRESS, ON_HOLD, READY or PAID appointment returns 409 and the owner stays active (one assertion per status, parameterized).
-  - Soft-deleting an owner whose pets have only CLOSED or CANCELLED appointments (or none) returns 204.
+  - Soft-deleting an owner whose pets have only CLOSED or CANCELLED appointments (or none) returns 200 with the owner body (INC-04 convention).
   - After that, the owner and pets are absent from `GET /api/owners`, `GET /api/pets` and `GET /api/search`, but `GET /api/pets/{id}/history` still returns the past appointments with diagnoses and prescriptions, and `GET /api/appointments/{id}` returns 200.
   - A soft-deleted pet (deleted directly) still shows in the history and in the appointment list.
   - A VET sees in the history only their own appointments of the pet.
@@ -340,10 +343,14 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
   - Security hardening carried from the INC-02 review (Medium findings):
     - Login timing side channel: `AuthService` skips BCrypt for unknown or inactive users. Always run a BCrypt match (against a precomputed dummy hash) so the response time does not reveal whether the username exists. Test: unknown and wrong-password logins both call `PasswordEncoder.matches` (verified with a spy or a counting encoder), with the same 401 body.
     - Committed dev defaults: tests use the main `application.properties` with no profile and the dev JWT secret (they cannot override it, see PROGRESS INC-02), so the check must not depend on a test profile. Add a startup validator that fails the context when the `prod` profile is active and `app.jwt.secret` or `app.bootstrap.admin.password` still equals the committed dev default. Test: a context or unit test with the `prod` profile and default values fails, and with overridden values starts.
+  - Last-admin guard carried from the INC-03 review (Medium finding): `EmployeeService.update` and deactivation must never leave the system without an active ADMIN. Reject with 409 (`BusinessRuleException`) when the update or deactivation would change the role of or deactivate the last active ADMIN, and when an ADMIN changes their own role (using `CurrentUser.id()`). Changing one's own username stays allowed only if the account remains an active ADMIN.
+  - Optional polish, only if cheap: the `@AssertTrue` specialization rule reports `details.field = "specializationAllowed"`. Make it report `specialization` (for example a class-level constraint with a property node, or a manual check in the service), and adapt the INC-03 test that asserts the field name.
   - A short `README.md` section on running the app, default credentials and the main endpoints is optional, and only if requested (not required by TASK.md).
 - Completion criteria:
   - All flow tests and sweeps pass.
   - The login timing fix and the `prod` default-secret check have the tests described above.
+  - Last-admin guard tests: an ADMIN changing their own role to VET returns 409 and the role is unchanged. Demoting or deactivating an ADMIN via PUT returns 409 when that employee is the only active ADMIN (the data stays unchanged; set up by deactivating other admins in the test, or by a repository-level test of the guard). With two active ADMINs, an ADMIN demoting the other one succeeds with 200.
+  - If the specialization polish is done: the 400 `details` entry for a VET-only violation has `field = "specialization"`.
   - `./mvnw verify` passes on a clean checkout (`./mvnw clean verify`).
   - Starting the app (`./mvnw spring-boot:run`) and calling `GET /actuator/health` returns `UP`, and a login with the seeded ADMIN returns a token.
 - Covers: 6 (all flows), Acceptance 1 to 11 (final verification)
@@ -408,4 +415,8 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 | 2026-12-24 | INC-05 | Explicit duplicate-chip check (counts soft-deleted pets, skipped for null chip) with a clear message | Same as INC-04 |
 | 2026-12-24 | INC-06 | Explicit duplicate code and SKU checks with a clear message | Same as INC-04 |
 | 2026-12-24 | INC-08 | Adds the `Clock` bean (none exists) and a test helper to set a JWT-based security context for service-level tests | `CurrentUser` reads the JWT principal; no `Clock` was created in INC-01 or INC-02 |
+| 2026-12-24 | Assumption 6 | Page JSON shape stated explicitly: `VIA_DTO` serialization, `content` plus `page{size,number,totalElements,totalPages}` | INC-03 raw `Page` serialization logs a Spring Data WARN with no stable JSON guarantee |
+| 2026-12-24 | INC-04 | Depends on INC-03 too; adds the one-time `VIA_DTO` page serialization config in `common` and adapts the employee list tests; soft delete answers 200 with body; new completion criteria for the page shape and the 200 delete | Decide page serialization once before the list increments; follow INC-03 DELETE convention |
+| 2026-12-24 | INC-05, INC-14 | Soft delete of pets and owners answers 200 with body instead of 204 (INC-14 criterion fixed accordingly) | Consistency with INC-03 DELETE (200 with body) |
+| 2026-12-24 | INC-15 | Added last-admin guard (reject demoting or deactivating the last active ADMIN, and self role change) with tests; optional `specialization` field-name polish | INC-03 review Medium finding; INC-03 note on `specializationAllowed` |
 | 2026-12-24 | INC-15 | Deliberate decision on the two test probe controllers (both still used by tests); added login timing fix and a `prod`-profile startup check for the default JWT secret and admin password, with tests | INC-02 review Medium findings; tests cannot override the JWT secret (INC-02 deviation from Assumption 2 and 19, which stay as written for history) |
