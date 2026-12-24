@@ -94,3 +94,31 @@ Orchestrator: INC-02 committed after 1 attempt(s); review Medium findings: login
 - Blockers: none
 
 Orchestrator: INC-03 committed after 1 attempt(s); review Medium findings: (1) PUT lets an ADMIN change their own role or username, so the system could end up with no active ADMIN (candidate for INC-15 hardening); (2) raw `Page<...>` list serialization logs a Spring Data WARN, decide the page serialization approach once before INC-04
+
+## INC-04: Owner CRUD with soft delete
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/common/WebConfig.java (new, `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)`)
+  - src/main/java/com/tomas/vetclinic/owner/Owner.java, OwnerRepository.java, OwnerRequest.java, OwnerResponse.java, OwnerService.java, OwnerController.java (new)
+  - src/test/java/com/tomas/vetclinic/owner/OwnerControllerTest.java, OwnerRepositoryTest.java (new)
+  - src/test/java/com/tomas/vetclinic/employee/EmployeeControllerTest.java (list assertions moved to `page.*` shape, new shape/WARN test)
+- Tests run:
+  - `./mvnw test -Dtest=OwnerControllerTest,OwnerRepositoryTest,EmployeeControllerTest`: 39 tests, 0 failures
+  - `./mvnw verify`: 73 tests, 0 failures, BUILD SUCCESS
+- Completion criteria:
+  - [x] `GET /api/employees` and `GET /api/owners` return `content` and `page.totalElements/totalPages/size/number`, and no PageImpl WARN is logged (evidence: EmployeeControllerTest.listUsesStablePageJsonShapeWithoutSpringDataWarning, OwnerControllerTest.listUsesStablePageJsonShapeWithoutSpringDataWarning, which also assert the old top-level `totalElements` is absent and that captured output has no "PageImpl")
+  - [x] Blank name returns 400, existing phone returns 409 naming the phone (evidence: returns400WhenFullNameIsBlank, returns409NamingThePhoneWhenPhoneAlreadyExists, returns409WhenPhoneBelongsToSoftDeletedOwner)
+  - [x] DELETE returns 200 with owner body, deleted owner absent from list and GET by id returns 404 (evidence: deleteReturns200WithDeletedOwnerAndHidesItFromGetAndList, returns404WhenDeletingOrUpdatingAnAlreadyDeletedOwner)
+  - [x] VET can GET but gets 403 on POST, PUT, DELETE (evidence: vetCanReadButGets403OnPostPutAndDelete)
+  - [x] Unique and index constraints on phone exist (evidence: OwnerRepositoryTest.savingTwoOwnersWithTheSamePhoneViolatesTheUniqueConstraint, ownersTableHasAnExplicitIndexOnPhone via H2 information_schema)
+  - [x] ./mvnw verify passes (evidence: 73 tests, 0 failures)
+- Decisions:
+  - Page serialization: `WebConfig` in `common`; controllers keep returning `Page<Dto>`. Later list increments need no extra work.
+  - Authorization is per method (`hasRole('ADMIN')` for writes, `hasAnyRole('ADMIN','VET')` for reads) since reads are shared.
+  - Phone pattern: `^\+?[0-9][0-9 ()\-]{5,19}$` (6 to 20 characters, optional leading plus, digits, spaces, parentheses, hyphens). Phone is stored trimmed and compared exactly (no digit-only normalization). Blank email is stored as null.
+  - Repository: `existsByPhone` (counts soft-deleted), `existsByPhoneAndIdNot`, `findByIdAndDeletedFalse`, `findByDeletedFalse`. `OwnerService.get` returns only active owners, so GET, PUT and DELETE of a deleted owner all return 404. `OwnerService.softDelete` is the hook for the rule-9 guard in INC-14.
+  - `OwnerResponse` includes `deleted` and `deletedAt` so the DELETE body shows the deactivated state.
+  - Default list sort is by id, matching employees.
+- Blockers: none
+
+Orchestrator: INC-04 committed after 1 attempt(s); review Medium findings: none

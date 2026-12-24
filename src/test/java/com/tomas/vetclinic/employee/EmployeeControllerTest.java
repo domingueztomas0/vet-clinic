@@ -16,8 +16,11 @@ import java.util.UUID;
 import com.tomas.vetclinic.security.TestUsers;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,6 +30,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class EmployeeControllerTest {
 
 	private static final String BASE = "/api/employees";
@@ -327,7 +331,24 @@ class EmployeeControllerTest {
 		mockMvc.perform(get(BASE).param("size", "1").param("page", "0").header(HttpHeaders.AUTHORIZATION, admin))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.content.length()").value(1))
-				.andExpect(jsonPath("$.totalElements").isNumber());
+				.andExpect(jsonPath("$.page.size").value(1))
+				.andExpect(jsonPath("$.page.number").value(0))
+				.andExpect(jsonPath("$.page.totalElements").isNumber())
+				.andExpect(jsonPath("$.page.totalPages").isNumber());
+	}
+
+	@Test
+	void listUsesStablePageJsonShapeWithoutSpringDataWarning(CapturedOutput output) throws Exception {
+		mockMvc.perform(get(BASE).header(HttpHeaders.AUTHORIZATION, testUsers.adminBearer()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.content").isArray())
+				.andExpect(jsonPath("$.page.size").value(20))
+				.andExpect(jsonPath("$.page.number").value(0))
+				.andExpect(jsonPath("$.page.totalElements").isNumber())
+				.andExpect(jsonPath("$.page.totalPages").isNumber())
+				.andExpect(jsonPath("$.totalElements").doesNotExist());
+
+		assertThat(output.getAll()).doesNotContain("PageImpl");
 	}
 
 	@Test

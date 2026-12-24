@@ -108,7 +108,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 7 (CRUD for employees), Acceptance 3, 4
 
 ### INC-04: Owner CRUD with soft delete
-- Status: pending
+- Status: completed
 - Goal: Manage clients (pet owners) with unique phone, validation and soft deletion.
 - Depends on: INC-02, INC-03
 - Scope:
