@@ -163,7 +163,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Service, Medication), 7 (services and medications CRUD), Acceptance 3, 4
 
 ### INC-07: Search endpoint
-- Status: pending
+- Status: completed
 - Goal: Let staff find active owners and pets by owner name, phone, pet name or chip number.
 - Depends on: INC-05
 - Scope:

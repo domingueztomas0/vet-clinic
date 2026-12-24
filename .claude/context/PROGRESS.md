@@ -162,3 +162,24 @@ Orchestrator: INC-05 committed after 1 attempt(s); review Medium findings: clien
 - Blockers: none
 
 Orchestrator: INC-06 committed after 1 attempt(s); review Medium findings: none
+
+## INC-07: Search endpoint
+- Result: completed
+- Files changed: src/main/java/com/tomas/vetclinic/common/BadRequestException.java (new), src/main/java/com/tomas/vetclinic/owner/OwnerRepository.java (search query), src/main/java/com/tomas/vetclinic/pet/PetRepository.java (search query, owners' pets finder), src/main/java/com/tomas/vetclinic/search/{SearchController,SearchService,SearchResponse,PetMatch,OwnerMatch,PetSummary,OwnerSummary}.java (new), src/test/java/com/tomas/vetclinic/search/SearchControllerTest.java (new)
+- Tests run: `./mvnw test -Dtest=SearchControllerTest`: 12 tests, 0 failures; `./mvnw verify`: 132 tests, 0 failures
+- Completion criteria:
+  - [x] Search by an exact phone returns that owner and their pets (evidence: SearchControllerTest.exactPhoneReturnsTheOwnerAndTheirPets)
+  - [x] Search by an exact chip number returns that pet (evidence: exactChipReturnsThatPetWithItsOwner, partialChipDoesNotMatch)
+  - [x] Search by a partial, case-insensitive owner name and pet name returns the matches (evidence: partialCaseInsensitiveOwnerNameMatches, partialCaseInsensitivePetNameMatches, combinedParametersNarrowTheResult)
+  - [x] A soft-deleted owner and a soft-deleted pet never appear in any search (evidence: softDeletedOwnerAndTheirPetsNeverAppear, softDeletedPetNeverAppearsButOwnerAndOtherPetsDo)
+  - [x] No token returns 401, and no query returns 400 (evidence: returns401WithoutToken, returns400WhenNoQueryIsGiven, returns400WhenAllParametersAreBlank)
+  - [x] `./mvnw verify` passes (evidence: 132 tests, 0 failures)
+- Decisions:
+  - Design: `GET /api/search?q&ownerName&phone&petName&chip`, ADMIN and VET. Blank values count as absent; if all five are absent or blank the service throws a new `common.BadRequestException` (400, shared error JSON). When several parameters are given they must all match (AND). `q` is an OR across owner name, owner phone, pet name (contains, case-insensitive) and chip (exact, case-sensitive, trimmed). Individual params: `ownerName` and `phone` and `petName` are contains, `chip` is exact.
+  - Response `{ "pets": [ { "pet": PetSummary, "owner": OwnerSummary } ], "owners": [ { "owner": OwnerSummary, "pets": [PetSummary] } ] }`. Pets list: active pets of active owners matching on their own fields or their owner's fields (so a phone search returns the owner's pets). Owners list: active owners matching on owner fields or having an active pet matching the pet criteria; the owner's `pets` are all of their active pets, loaded with one extra query. The pets query uses join fetch on the owner and the whole service runs in `@Transactional(readOnly = true)`.
+  - Queries are JPQL `@Query` methods added to `OwnerRepository.search` and `PetRepository.search` (no native SQL). Absent criteria are passed as empty strings (never null) to avoid null-typed bind parameters. LIKE patterns are lower-cased and have `\`, `%`, `_` escaped with `escape '\'`. Contains matches cannot use the name and phone indexes; chip equality uses the chip index.
+  - Each list is capped at 50 results (`SearchService.MAX_RESULTS`), ordered by name then id, with no pagination or truncation flag. Documented in the service Javadoc.
+  - Added `BadRequestException` to `common` since no 400 ApiException existed.
+- Blockers: none
+
+Orchestrator: INC-07 committed after 1 attempt(s); review Medium findings: (1) each result list is silently capped at 50 with no truncation flag or pagination (Assumption 6 says lists are paginated; candidate for a `truncated` flag in INC-15); (2) `owners[].pets` is the owner's full active pet list, a different shape from the top-level `pets` list, worth documenting; (3) contains matches on lower(...) cannot use the name or phone indexes (known limit, no action)
