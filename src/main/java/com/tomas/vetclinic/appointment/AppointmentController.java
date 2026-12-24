@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import jakarta.validation.Valid;
 
@@ -29,9 +30,13 @@ public class AppointmentController {
 
 	private final AppointmentItemService itemService;
 
-	public AppointmentController(AppointmentService appointmentService, AppointmentItemService itemService) {
+	private final AppointmentPaymentService paymentService;
+
+	public AppointmentController(AppointmentService appointmentService, AppointmentItemService itemService,
+			AppointmentPaymentService paymentService) {
 		this.appointmentService = appointmentService;
 		this.itemService = itemService;
+		this.paymentService = paymentService;
 	}
 
 	@PostMapping("/api/appointments")
@@ -91,6 +96,19 @@ public class AppointmentController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public AppointmentResponse addPrescription(@PathVariable Long id, @Valid @RequestBody PrescriptionRequest request) {
 		return itemService.addPrescription(id, request);
+	}
+
+	@PostMapping("/api/appointments/{id}/payments")
+	@PreAuthorize("hasRole('ADMIN')")
+	@ResponseStatus(HttpStatus.CREATED)
+	public AppointmentResponse registerPayment(@PathVariable Long id, @Valid @RequestBody PaymentRequest request) {
+		return paymentService.register(id, request);
+	}
+
+	@GetMapping("/api/appointments/{id}/payments")
+	@PreAuthorize("hasAnyRole('ADMIN', 'VET')")
+	public List<PaymentResponse> listPayments(@PathVariable Long id) {
+		return appointmentService.listPayments(id);
 	}
 
 	@DeleteMapping("/api/appointments/{id}/prescriptions/{prescriptionId}")

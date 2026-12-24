@@ -7,11 +7,13 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -52,8 +54,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Transition scenarios that need a hook into the running service: a concurrent modification between the service's load
- * and its flush, a non-zero balance (line items and payments exist only from INC-12 and INC-13), a failing audit write,
- * and the context handed to the state machine. The hooks are Mockito spies that call the real code unless stated. The
+ * and its flush (also while a payment is registered), a failing audit write (also for a payment), and the context
+ * handed to the state machine. The hooks are Mockito spies that call the real code unless stated. The
  * concurrent change is committed in its own {@code REQUIRES_NEW} transaction (a plain {@code JdbcTemplate} call would
  * join the request's transaction and be rolled back with it).
  */
@@ -191,23 +193,131 @@ class AppointmentTransitionHooksTest {
 		assertThat(auditRows(id)).hasSize(1);
 	}
 
+	/** Adds a service line item (price times quantity) straight to the appointment, whatever its status. */
+	private void addBilledItem(Long id, String price, int quantity) {
+		ServiceItem service = serviceItemRepository
+				.save(new ServiceItem("HOOK-" + UUID.randomUUID(), "Hook service", 15, new BigDecimal(price)));
+		new TransactionTemplate(transactionManager).executeWithoutResult(tx -> appointmentRepository.findById(id)
+				.orElseThrow().addServiceLineItem(service, quantity, vet));
+	}
+
+	private ResultActions pay(Long id, String amount) throws Exception {
+		return mockMvc.perform(post("/api/appointments/" + id + "/payments")
+				.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(admin)).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"amount\":" + amount + "}"));
+	}
+
+	private long paymentCount(Long id) {
+		return jdbcTemplate.queryForObject("select count(*) from payments where appointment_id = ?", Long.class, id);
+	}
+
+	private List<Map<String, Object>> paymentAuditRows(Long id) {
+		return jdbcTemplate.queryForList("select action from audit_logs where entity_type = 'APPOINTMENT' "
+				+ "and entity_id = ? and action = 'PAYMENT_REGISTERED'", id);
+	}
+
 	@Test
 	void returns409WhenPayingWithANonZeroBalance() throws Exception {
 		Long id = seed(AppointmentStatus.READY).getId();
-		AppointmentStateMachine real = new AppointmentStateMachine();
-		doAnswer(invocation -> {
-			TransitionContext ctx = invocation.getArgument(2);
-			TransitionContext owing = new TransitionContext(ctx.actorRole(), ctx.actorEmployeeId(),
-					ctx.assignedVetId(), ctx.reason(), ctx.diagnosis(), new BigDecimal("25.50"), ctx.petActive(),
-					ctx.ownerActive());
-			return real.decide(invocation.getArgument(0), invocation.getArgument(1), owing);
-		}).when(stateMachine).decide(any(), any(), any());
+		addBilledItem(id, "25.50", 2);
+		pay(id, "20.00").andExpect(status().isCreated());
 
 		transition(admin, id, AppointmentStatus.PAID, null).andExpect(status().isConflict())
 				.andExpect(jsonPath("$.message").value("Cannot move appointment from READY to PAID: "
 						+ "the balance must be exactly zero"));
 
 		assertThat(statusOf(id)).isEqualTo("READY");
+		assertThat(auditRows(id)).hasSize(1);
+		assertThat(paymentCount(id)).isEqualTo(1L);
+	}
+
+	@Test
+	void anAuditFailureRollsThePaymentBack() throws Exception {
+		Long id = seed(AppointmentStatus.READY).getId();
+		addBilledItem(id, "50.00", 1);
+		failAuditWrites();
+
+		pay(id, "10.00").andExpect(status().isInternalServerError());
+
+		assertThat(paymentCount(id)).isZero();
+		assertThat(versionOf(id)).isZero();
+		assertThat(auditRows(id)).isEmpty();
+		verify(stateMachine).canAcceptPayments(any());
+	}
+
+	@Test
+	void returns409AndAddsNothingWhenAnotherChangeCommitsWhileAPaymentIsBeingRegistered() throws Exception {
+		Long id = seed(AppointmentStatus.READY).getId();
+		addBilledItem(id, "50.00", 1);
+		AtomicBoolean bumped = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (bumped.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> jdbcTemplate
+						.update("update appointments set version = version + 1 where id = ?", id));
+			}
+			return invocation.callRealMethod();
+		}).when(stateMachine).canAcceptPayments(any());
+
+		pay(id, "10.00").andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409))
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"))
+				.andExpect(jsonPath("$.path").value("/api/appointments/" + id + "/payments"));
+
+		assertThat(bumped).isTrue();
+		assertThat(versionOf(id)).isEqualTo(1L);
+		assertThat(paymentCount(id)).isZero();
+		assertThat(paymentAuditRows(id)).isEmpty();
+		mockMvc.perform(get("/api/appointments/" + id).header(HttpHeaders.AUTHORIZATION, testUsers.bearer(admin)))
+				.andExpect(jsonPath("$.balance").value(50.0)).andExpect(jsonPath("$.payments.length()").value(0));
+	}
+
+	@Test
+	void returns409AndAddsNothingWhenALineItemChangeCommitsWhileAPaymentIsBeingRegistered() throws Exception {
+		Long id = seed(AppointmentStatus.READY).getId();
+		addBilledItem(id, "50.00", 1);
+		AtomicBoolean changed = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (changed.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> appointmentRepository.findByIdForVersionIncrement(id)
+						.orElseThrow());
+			}
+			return invocation.callRealMethod();
+		}).when(stateMachine).canAcceptPayments(any());
+
+		pay(id, "50.00").andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"));
+
+		assertThat(changed).isTrue();
+		assertThat(versionOf(id)).isEqualTo(1L);
+		assertThat(paymentCount(id)).isZero();
+		assertThat(paymentAuditRows(id)).isEmpty();
+	}
+
+	@Test
+	void aPaymentCommittedBetweenTheLoadAndTheFlushOfATransitionToPaidMakesTheTransitionFailWith409()
+			throws Exception {
+		Long id = seed(AppointmentStatus.READY).getId();
+		AtomicBoolean paid = new AtomicBoolean();
+		TransactionTemplate otherTransaction = new TransactionTemplate(transactionManager);
+		otherTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		doAnswer(invocation -> {
+			if (paid.compareAndSet(false, true)) {
+				otherTransaction.executeWithoutResult(tx -> appointmentRepository.findByIdForVersionIncrement(id)
+						.orElseThrow().addPayment(new BigDecimal("5.00"), LocalDate.now()));
+			}
+			return invocation.callRealMethod();
+		}).when(stateMachine).decide(any(), any(), any());
+
+		transition(admin, id, AppointmentStatus.PAID, null).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"));
+
+		assertThat(paid).isTrue();
+		assertThat(statusOf(id)).isEqualTo("READY");
+		assertThat(paymentCount(id)).isEqualTo(1L);
 		assertThat(auditRows(id)).isEmpty();
 	}
 
@@ -345,5 +455,18 @@ class AppointmentTransitionHooksTest {
 		assertThat(ctx.balance()).isEqualByComparingTo(BigDecimal.ZERO);
 		assertThat(ctx.petActive()).isTrue();
 		assertThat(ctx.ownerActive()).isTrue();
+	}
+
+	@Test
+	void theContextCarriesTheRealBalanceOfTheLineItemsMinusThePayments() throws Exception {
+		Long id = seed(AppointmentStatus.READY).getId();
+		addBilledItem(id, "25.50", 2);
+		pay(id, "20.00").andExpect(status().isCreated());
+
+		transition(admin, id, AppointmentStatus.PAID, null).andExpect(status().isConflict());
+
+		ArgumentCaptor<TransitionContext> captor = ArgumentCaptor.forClass(TransitionContext.class);
+		verify(stateMachine).decide(any(), any(), captor.capture());
+		assertThat(captor.getValue().balance()).isEqualByComparingTo(new BigDecimal("31.00"));
 	}
 }

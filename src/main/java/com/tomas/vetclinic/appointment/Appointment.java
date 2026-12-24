@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -27,8 +28,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 /**
- * A visit of a pet to a vet. The total and the balance are derived from the line items (and later the payments), never
- * stored. Adding a child to an inverse collection does not change the appointment row, so the services that edit line
+ * A visit of a pet to a vet. The total and the balance are derived from the line items and the payments, never stored. Adding a child to an inverse collection does not change the appointment row, so the services that edit line
  * items force a version increment through the repository.
  */
 @Entity
@@ -87,6 +87,10 @@ public class Appointment extends BaseEntity {
 	@OneToMany(mappedBy = "appointment", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("id")
 	private List<Prescription> prescriptions = new ArrayList<>();
+
+	@OneToMany(mappedBy = "appointment", cascade = { CascadeType.PERSIST, CascadeType.MERGE })
+	@OrderBy("id")
+	private List<Payment> payments = new ArrayList<>();
 
 	protected Appointment() {
 	}
@@ -207,12 +211,22 @@ public class Appointment extends BaseEntity {
 		return lineItems.stream().map(LineItem::getLineTotal).reduce(ZERO, BigDecimal::add);
 	}
 
-	/** Total minus the payments, at scale 2. Payments are subtracted once they exist. */
+	/**
+	 * Total minus the sum of the payments, at scale 2. It is negative when line items were removed after the payments
+	 * (payments are never deleted); callers compare it with {@code compareTo}.
+	 */
 	public BigDecimal getBalance() {
-		return getTotal().subtract(paidAmount());
+		return getTotal().subtract(payments.stream().map(Payment::getAmount).reduce(ZERO, BigDecimal::add));
 	}
 
-	private BigDecimal paidAmount() {
-		return ZERO;
+	public List<Payment> getPayments() {
+		return Collections.unmodifiableList(payments);
+	}
+
+	/** Adds a payment of the given amount (positive, scale 2) registered on the given day. */
+	Payment addPayment(BigDecimal amount, LocalDate date) {
+		Payment payment = new Payment(this, amount, date);
+		payments.add(payment);
+		return payment;
 	}
 }

@@ -118,13 +118,8 @@ public class AppointmentItemService {
 		return respond(saved);
 	}
 
-	/**
-	 * The forced version increment is applied by Hibernate when the transaction commits, after the response is built, so
-	 * the response carries the version the appointment has once this call has committed. The appointment row itself is
-	 * not modified here, so that is exactly the loaded version plus one.
-	 */
 	private AppointmentResponse respond(Appointment appointment) {
-		return AppointmentResponse.from(appointment).withVersion(appointment.getVersion() + 1);
+		return AppointmentResponse.afterForcedIncrement(appointment);
 	}
 
 	private Appointment loadEditable(Long id, String what) {

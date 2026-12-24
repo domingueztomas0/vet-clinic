@@ -1,6 +1,7 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
@@ -89,11 +90,16 @@ public class AppointmentService {
 	/** Returns one appointment. A VET may only read their own appointments (403 otherwise). */
 	@Transactional(readOnly = true)
 	public AppointmentResponse get(Long id) {
-		Appointment appointment = find(id);
-		if (!currentUser.isAdmin() && !isAssignedVet(appointment)) {
-			throw new AccessDeniedException("Appointment " + id + " is assigned to another veterinarian");
-		}
-		return AppointmentResponse.from(appointment);
+		return AppointmentResponse.from(findReadable(id));
+	}
+
+	/**
+	 * Returns the payments of one appointment, oldest first (by id), as a plain list: an appointment has few payments, so
+	 * the list is not paginated and has no sort parameter. Same access rule as {@link #get}.
+	 */
+	@Transactional(readOnly = true)
+	public List<PaymentResponse> listPayments(Long id) {
+		return findReadable(id).getPayments().stream().map(PaymentResponse::from).toList();
 	}
 
 	/**
@@ -186,6 +192,15 @@ public class AppointmentService {
 	private Appointment find(Long id) {
 		return appointmentRepository.findById(id)
 				.orElseThrow(() -> new NotFoundException("Appointment " + id + " not found"));
+	}
+
+	/** The appointment, when the current user may read it: an ADMIN, or the assigned VET (403 for any other VET). */
+	private Appointment findReadable(Long id) {
+		Appointment appointment = find(id);
+		if (!currentUser.isAdmin() && !isAssignedVet(appointment)) {
+			throw new AccessDeniedException("Appointment " + id + " is assigned to another veterinarian");
+		}
+		return appointment;
 	}
 
 	private boolean isAssignedVet(Appointment appointment) {
