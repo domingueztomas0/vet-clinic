@@ -42,6 +42,15 @@ public class PetService {
 				.orElseThrow(() -> new NotFoundException("Pet " + id + " not found"));
 	}
 
+	/**
+	 * Returns the pet whatever its flags: soft-deleted pets, and pets of soft-deleted owners, are included. Throws
+	 * {@link NotFoundException} only when no row exists. Callers read lazy associations inside their own transaction.
+	 */
+	@Transactional(readOnly = true)
+	public Pet getIncludingDeleted(Long id) {
+		return petRepository.findById(id).orElseThrow(() -> new NotFoundException("Pet " + id + " not found"));
+	}
+
 	/** Lists active pets of active owners, optionally restricted to one owner. */
 	@Transactional(readOnly = true)
 	public Page<Pet> list(Long ownerId, Pageable pageable) {

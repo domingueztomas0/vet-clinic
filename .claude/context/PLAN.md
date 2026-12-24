@@ -197,7 +197,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (AuditLog), 5.7 (infrastructure), 7 (audit log endpoint), Acceptance 3, 8 (infrastructure)
 
 ### INC-09: Appointment entity - create, read, list
-- Status: pending
+- Status: completed
 - Goal: Introduce the core Appointment aggregate with booking, retrieval and filtered listing, including per-vet access control.
 - Depends on: INC-03, INC-05, INC-08
 - Scope:

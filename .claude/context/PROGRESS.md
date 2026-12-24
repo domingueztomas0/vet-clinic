@@ -203,3 +203,34 @@ Orchestrator: INC-07 committed after 1 attempt(s); review Medium findings: (1) e
 - Blockers: none
 
 Orchestrator: INC-08 committed after 1 attempt(s); review Medium findings: (1) `GET /api/audit-logs?sort=bogus` likely returns 500 (the sort-handling gap already queued for INC-15; include this endpoint in that sweep); (2) append-only is enforced only at Java level (@Immutable, plain Repository, no setters), not by the database, which is acceptable for scope
+
+## INC-09: Appointment entity - create, read, list
+- Result: completed
+- Files changed:
+  - src/main/java/com/tomas/vetclinic/appointment/Appointment.java, AppointmentStatus.java, AppointmentRepository.java, AppointmentService.java, AppointmentController.java, AppointmentResponse.java, CreateAppointmentRequest.java, ClinicalNotesRequest.java
+  - src/main/java/com/tomas/vetclinic/pet/PetService.java (added `getIncludingDeleted`)
+  - src/test/java/com/tomas/vetclinic/appointment/AppointmentControllerTest.java
+  - .claude/context/PLAN.md (INC-09 status), .claude/context/PROGRESS.md
+- Tests run:
+  - `./mvnw test -Dtest=AppointmentControllerTest`: 31 tests, 0 failures
+  - `./mvnw verify -Pcoverage`: 176 tests, 0 failures, coverage gate met, BUILD SUCCESS
+- Completion criteria:
+  - [x] ADMIN creates an appointment: BOOKED, pet, vet, responsible admin id, total 0, balance 0 (evidence: adminCreatesBookedAppointmentWithPetVetAndResponsibleAdmin)
+  - [x] VET token on POST returns 403 (evidence: returns403WhenVetCreatesAppointment)
+  - [x] Vet A gets 403 on vet B's appointment and 200 on own; vet list never contains other vet's rows, `vetId=B` gives an empty page (evidence: vetGets403OnAnotherVetsAppointmentAnd200OnOwn, vetListNeverContainsAnotherVetsAppointments)
+  - [x] List filters by date range, vet, pet, status, one test each (evidence: listFiltersByDateRange, listFiltersByVet, listFiltersByPet, listFiltersByStatus)
+  - [x] Soft-deleted pet 409, active pet with soft-deleted owner 409, unknown pet 404, missing fields 400 (evidence: returns409WhenPetIsSoftDeleted, returns409WhenOwnerOfActivePetIsSoftDeleted, returns404WhenPetDoesNotExist, returns400WhenRequiredFieldsAreMissing)
+  - [x] GET by id returns 200 with populated pet and owner summaries after pet, and separately owner, is soft-deleted in the database (evidence: readReturnsPetAndOwnerSummariesAfterPetIsSoftDeleted, readReturnsPetAndOwnerSummariesAfterOwnerIsSoftDeleted)
+  - [x] ./mvnw verify passes (evidence: 176 tests, 0 failures)
+- Decisions:
+  - Empty collections for line items, prescriptions and payments are not declared (the entities do not exist yet); INC-12/13 add them. `getTotal()` and `getBalance()` return `new BigDecimal("0.00")`.
+  - Vet validation: unknown vet id gives 404 (via `EmployeeService.get`), an employee that is not a VET or is inactive gives 400 (`BadRequestException`). Pet checks run before vet checks.
+  - `AppointmentService` methods return `AppointmentResponse` (built inside the transaction) so the lazy pet owner is readable for soft-deleted pets/owners. The response has nested `pet{id,name,species,deleted}`, `owner{id,fullName,phone,deleted}`, `vet{id,fullName}`, `responsibleAdminId`, `total`, `balance`, `version`. The appointment package imports only `Pet`/`PetService` from the pet feature (the owner is reached through `pet.getOwner()` without importing `Owner`).
+  - Per-vet 403 is raised in the service as Spring `AccessDeniedException` (already mapped to 403 JSON by `GlobalExceptionHandler`). Clinical-notes PATCH is `@PreAuthorize("hasRole('VET')")` plus an assigned-vet check; check order is 404, 403, then 409 for the status.
+  - Clinical notes PATCH is partial: null fields stay unchanged, a blank string clears the field, a body with all three null gives 400. Text columns are 4000 chars with `@Size(max=4000)`.
+  - Temporary `NOTES_EDITABLE` EnumSet in `AppointmentService` (CHECKED_IN, IN_PROGRESS, ON_HOLD) is to be replaced by the state machine's `isEditable` in INC-10. `Appointment.setStatus` and `setCancellationReason` are package-private (tests in the same package use them; INC-11 services in the package will too).
+  - List uses one JPQL query with optional null-able filters and an `@EntityGraph` for pet, owner, vet and admin; date range is inclusive on both ends; default sort is dateTime desc, then id asc (`@SortDefault`). An invalid `status` value gives 400 through the existing type-mismatch handler.
+  - `PetService.getIncludingDeleted(id)` added (404 only when no row exists).
+- Blockers: none
+
+Orchestrator: INC-09 committed after 1 attempt(s); review Medium findings: (1) the clinical-notes "empty body gives 400" check runs before the 404 and 403 checks, so an unassigned VET or a missing appointment gets 400 (no leak, but inconsistent with `get`); (2) `ObjectOptimisticLockingFailureException` (from `@Version`) has no mapping in GlobalExceptionHandler and would return 500 instead of 409, INC-11/INC-12 must add the 409 mapping; (3) client-controlled `?sort=` on the appointment list has the same unknown-property gap as owners, pets and audit logs (INC-15 sweep)
