@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Read", "Edit", "Write", "Glob", "Grep", "Task", "Agent", "Skill",
+      "Bash(./mvnw *)", "Bash(./mvnw.cmd *)",
+      "Bash(git status *)", "Bash(git status)", "Bash(git diff *)", "Bash(git diff)", "Bash(git log *)",
+      "Bash(git add *)", "Bash(git commit *)", "Bash(git stash push *)", "Bash(git rev-parse *)", "Bash(git checkout -- *)",
+      "Bash(ls *)", "Bash(cat *)", "Bash(grep *)", "Bash(head *)", "Bash(tail *)", "Bash(wc *)", "Bash(find *)", "Bash(sort *)",
+      "Bash(echo *)", "Bash(sleep *)", "Bash(cd *)", "Bash(netstat *)",
+      "Bash(curl -s https://repo1.maven.org/*)", "Bash(curl -s http://localhost:8080/*)",
+      "Bash(node .claude/hooks/*)"
+    ],
+    "deny": [
+      "Bash(git push *)", "Bash(git push)", "Bash(git reset --hard *)", "Bash(git clean *)",
+      "Bash(rm -rf *)", "Bash(npm install *)", "Bash(pip install *)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/prompt-submit.js\"" }] }],
+    "PostToolUse": [{ "matcher": "Read|Write|Edit|MultiEdit|Bash|Task|Agent|Skill", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use.js\"" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.js\"" }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/subagent-stop.js\"" }] }]
+  }
+}
