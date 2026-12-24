@@ -122,3 +122,25 @@ Orchestrator: INC-03 committed after 1 attempt(s); review Medium findings: (1) P
 - Blockers: none
 
 Orchestrator: INC-04 committed after 1 attempt(s); review Medium findings: none
+
+## INC-05: Pet CRUD with soft delete
+- Result: completed
+- Files changed: src/main/java/com/tomas/vetclinic/pet/{Species,Sex,Pet,PetRequest,PetResponse,PetRepository,PetService,PetController}.java; src/test/java/com/tomas/vetclinic/pet/{PetControllerTest,PetRepositoryTest}.java; .claude/context/PLAN.md (Status line); .claude/context/PROGRESS.md
+- Tests run: `./mvnw test -Dtest='PetControllerTest,PetRepositoryTest'`: 21 tests, 0 failures. `./mvnw verify`: 94 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] Blank name returns 400, duplicate chip returns 409, two pets with null chip accepted (evidence: PetControllerTest.returns400WhenNameIsBlank, returns409NamingTheChipWhenChipNumberAlreadyExists, returns409WhenChipBelongsToSoftDeletedPet, acceptsTwoPetsWithNullChipNumber)
+  - [x] DELETE returns 200 with pet body, deleted pet absent from list and GET returns 404 (evidence: deleteReturns200WithPetBodyAndHidesItFromGetAndList, returns404WhenDeletingOrUpdatingAnAlreadyDeletedPet)
+  - [x] Pets of a soft-deleted owner are not listed (evidence: listHidesPetsOfSoftDeletedOwnerWithoutFlaggingThePets, listByOwnerEndpointReturns404ForMissingOrSoftDeletedOwner)
+  - [x] VET gets 403 on POST, PUT, DELETE (evidence: vetCanReadButGets403OnPostPutAndDelete)
+  - [x] Indexes on pet.name and pet.chip_number exist (evidence: PetRepositoryTest.petsTableHasIndexesOnNameAndChipNumber via H2 information_schema.index_columns)
+  - [x] ./mvnw verify passes (evidence: 94 tests, 0 failures)
+- Decisions:
+  - Table `pets`, explicit indexes `idx_pets_name` and `idx_pets_chip_number`; unique constraint on `chip_number` (nullable, so H2 accepts several nulls). Blank chip is normalized to null, as are blank breed and color.
+  - Enums `Species` (DOG, CAT, OTHER) and `Sex` (MALE, FEMALE, UNKNOWN) stored as strings. Species is required; sex is optional and defaults to UNKNOWN. Weight is `BigDecimal` (precision 7, scale 2, `@Positive`, `@Digits(5,2)`), dateOfBirth `@PastOrPresent`.
+  - Owner lookup goes through `OwnerService.get` (active owner or 404); the pet package imports only `Owner` and `OwnerService`.
+  - Repository: `existsByChipNumber` (counts soft-deleted), `existsByChipNumberAndIdNot`, `findByIdAndDeletedFalse`, and derived listings `findByDeletedFalseAndOwnerDeletedFalse` and `findByOwnerIdAndDeletedFalseAndOwnerDeletedFalse`, so pets of a soft-deleted owner are hidden without flagging the pets.
+  - `GET /api/pets/{id}`, PUT and DELETE only look at the pet's own `deleted` flag (pets of a deleted owner stay reachable by id; only listings hide them, as scoped). `GET /api/owners/{ownerId}/pets` returns 404 for a missing or deleted owner; `GET /api/pets?ownerId=` just filters (empty result for a deleted owner).
+  - `PetResponse` exposes `ownerId` (not the owner entity) plus `deleted` and `deletedAt`. The owner is lazy; owner is not changeable on update. Default list sort by id.
+- Blockers: none
+
+Orchestrator: INC-05 committed after 1 attempt(s); review Medium findings: client-controlled `Pageable` sort has no mapping for Spring Data `PropertyReferenceException` (an unknown `?sort=` property likely returns 500 instead of 400; applies to all list endpoints, candidate for INC-15 hardening)

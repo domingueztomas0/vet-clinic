@@ -128,7 +128,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Owner), 5.8, 7 (owners CRUD), 8 (indexes on owner phone), Acceptance 3, 4
 
 ### INC-05: Pet CRUD with soft delete
-- Status: pending
+- Status: completed
 - Goal: Manage pets belonging to owners, with unique optional chip number and soft deletion.
 - Depends on: INC-04
 - Scope:
