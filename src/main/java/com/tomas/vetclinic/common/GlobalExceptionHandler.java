@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -96,6 +97,19 @@ public class GlobalExceptionHandler {
 			HttpServletRequest request) {
 		log.warn("Data integrity violation on {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
 		return build(HttpStatus.CONFLICT, "The operation conflicts with existing data", request, List.of());
+	}
+
+	/**
+	 * A concurrent change won the {@code @Version} check. Mapped on the common parent, which also covers
+	 * {@code ObjectOptimisticLockingFailureException}. It serves every change to an appointment, so the message is
+	 * generic.
+	 */
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	public ResponseEntity<ErrorResponse> handleOptimisticLock(OptimisticLockingFailureException ex,
+			HttpServletRequest request) {
+		log.warn("Optimistic lock conflict on {}: {}", request.getRequestURI(), ex.getMessage());
+		return build(HttpStatus.CONFLICT, "The appointment was modified concurrently, reload and retry", request,
+				List.of());
 	}
 
 	/**

@@ -166,6 +166,27 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void returns409WithTheConcurrencyMessageOnOptimisticLockFailure() throws Exception {
+		ResultActions result = mockMvc.perform(get("/test-errors/optimistic-lock")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
+
+		result.andExpect(status().isConflict());
+		assertErrorShape(result, 409, "Conflict", "/test-errors/optimistic-lock");
+		result.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"))
+				.andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SECRET_ENTITY"))));
+	}
+
+	@Test
+	void returns409OnAnyOptimisticLockingFailureSubclass() throws Exception {
+		ResultActions result = mockMvc.perform(get("/test-errors/optimistic-locking-failure")
+				.header(HttpHeaders.AUTHORIZATION, bearer));
+
+		result.andExpect(status().isConflict());
+		assertErrorShape(result, 409, "Conflict", "/test-errors/optimistic-locking-failure");
+		result.andExpect(jsonPath("$.message").value("The appointment was modified concurrently, reload and retry"));
+	}
+
+	@Test
 	void returns400NamingThePropertyWhenSpringDataCannotResolveASortProperty() throws Exception {
 		ResultActions result = mockMvc.perform(get("/test-errors/unknown-sort-property")
 				.header(HttpHeaders.AUTHORIZATION, bearer));

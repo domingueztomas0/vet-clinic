@@ -4,6 +4,11 @@ import java.time.LocalDateTime;
 import java.util.Set;
 
 import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
+import com.tomas.vetclinic.appointment.statemachine.Transition;
+import com.tomas.vetclinic.appointment.statemachine.TransitionContext;
+import com.tomas.vetclinic.appointment.statemachine.TransitionKind;
+import com.tomas.vetclinic.audit.AuditAction;
+import com.tomas.vetclinic.audit.AuditService;
 import com.tomas.vetclinic.common.BadRequestException;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
@@ -33,6 +38,9 @@ public class AppointmentService {
 
 	private static final Set<String> SORTABLE = Set.of("id", "dateTime", "status", "createdAt");
 
+	/** Audit entity type of every appointment entry. */
+	static final String AUDIT_ENTITY_TYPE = "APPOINTMENT";
+
 	private final AppointmentRepository appointmentRepository;
 
 	private final PetService petService;
@@ -43,13 +51,17 @@ public class AppointmentService {
 
 	private final AppointmentStateMachine stateMachine;
 
+	private final AuditService auditService;
+
 	public AppointmentService(AppointmentRepository appointmentRepository, PetService petService,
-			EmployeeService employeeService, CurrentUser currentUser, AppointmentStateMachine stateMachine) {
+			EmployeeService employeeService, CurrentUser currentUser, AppointmentStateMachine stateMachine,
+			AuditService auditService) {
 		this.appointmentRepository = appointmentRepository;
 		this.petService = petService;
 		this.employeeService = employeeService;
 		this.currentUser = currentUser;
 		this.stateMachine = stateMachine;
+		this.auditService = auditService;
 	}
 
 	/** Books an appointment for the pet. The current user becomes the responsible admin. */
@@ -132,6 +144,45 @@ public class AppointmentService {
 		return AppointmentResponse.from(appointmentRepository.saveAndFlush(appointment));
 	}
 
+	/**
+	 * Moves the appointment to the requested status. Checks run in this order: 404 (no such appointment), 403 (a VET who
+	 * is not the assigned vet), then the state machine decides (409 for a missing edge, a wrong role, a failed guard or
+	 * a missing reason). Nothing about statuses is decided here: the status change, the cancellation reason and the
+	 * single audit entry are applied only after the state machine accepted the transition, in one transaction, so a
+	 * rejected or conflicting transition leaves neither a changed status nor an audit row.
+	 *
+	 * <p>
+	 * The change is flushed before the audit entry is written, so a concurrent modification (the {@code @Version} check)
+	 * surfaces as an optimistic-lock failure inside this call and is answered with 409.
+	 */
+	@Transactional
+	public AppointmentResponse transition(Long id, TransitionRequest request) {
+		Appointment appointment = find(id);
+		if (!currentUser.isAdmin() && !isAssignedVet(appointment)) {
+			throw new AccessDeniedException("Appointment " + id + " is assigned to another veterinarian");
+		}
+		String reason = normalize(request.reason());
+		AppointmentStatus oldStatus = appointment.getStatus();
+		Pet pet = appointment.getPet();
+		TransitionContext context = new TransitionContext(currentUser.role(), currentUser.id(),
+				appointment.getVet().getId(), reason, appointment.getDiagnosis(), appointment.getBalance(),
+				!pet.isDeleted(), !pet.getOwner().isDeleted());
+
+		Transition transition = stateMachine.decide(oldStatus, request.targetStatus(), context);
+
+		appointment.setStatus(request.targetStatus());
+		if (transition.kind() == TransitionKind.CANCEL) {
+			appointment.setCancellationReason(reason);
+		}
+		Appointment saved = appointmentRepository.saveAndFlush(appointment);
+
+		AuditAction action = transition.kind() == TransitionKind.ROLLBACK ? AuditAction.STATUS_ROLLBACK
+				: AuditAction.STATUS_CHANGE;
+		auditService.record(AUDIT_ENTITY_TYPE, saved.getId(), action, oldStatus.name(),
+				saved.getStatus().name() + (reason == null ? "" : " (reason: " + reason + ")"));
+		return AppointmentResponse.from(saved);
+	}
+
 	private Appointment find(Long id) {
 		return appointmentRepository.findById(id)
 				.orElseThrow(() -> new NotFoundException("Appointment " + id + " not found"));
@@ -142,6 +193,6 @@ public class AppointmentService {
 	}
 
 	private String normalize(String value) {
-		return value.isBlank() ? null : value.trim();
+		return value == null || value.isBlank() ? null : value.trim();
 	}
 }

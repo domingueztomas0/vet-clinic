@@ -270,7 +270,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: Assumption 6 (paging), 8 (error format), Acceptance 1, 2
 
 ### INC-11: Transition endpoint, audit and rollback wiring
-- Status: pending
+- Status: completed
 - Goal: Expose the state machine over HTTP, apply status changes atomically with their audit entries, and enforce 409 behavior.
 - Depends on: INC-10, INC-10a
 - Scope:

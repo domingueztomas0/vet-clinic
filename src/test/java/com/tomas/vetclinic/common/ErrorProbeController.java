@@ -69,6 +69,16 @@ class ErrorProbeController {
 		throw new DataIntegrityViolationException("Unique index violated: SECRET_TABLE(CHIP)");
 	}
 
+	@GetMapping("/optimistic-lock")
+	String optimisticLock() {
+		throw new org.springframework.orm.ObjectOptimisticLockingFailureException("SECRET_ENTITY", 42L);
+	}
+
+	@GetMapping("/optimistic-locking-failure")
+	String optimisticLockingFailure() {
+		throw new org.springframework.dao.OptimisticLockingFailureException("version check failed");
+	}
+
 	@GetMapping("/unknown-sort-property")
 	String unknownSortProperty() {
 		throw new PropertyReferenceException("bogus", TypeInformation.of(Payload.class), java.util.List.of());
