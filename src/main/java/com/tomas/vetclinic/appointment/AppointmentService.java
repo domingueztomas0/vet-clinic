@@ -1,9 +1,8 @@
 package com.tomas.vetclinic.appointment;
 
 import java.time.LocalDateTime;
-import java.util.EnumSet;
-import java.util.Set;
 
+import com.tomas.vetclinic.appointment.statemachine.AppointmentStateMachine;
 import com.tomas.vetclinic.common.BadRequestException;
 import com.tomas.vetclinic.common.ConflictException;
 import com.tomas.vetclinic.common.NotFoundException;
@@ -30,10 +29,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AppointmentService {
 
-	/** Statuses that allow clinical-note edits. Replaced by the state machine's {@code isEditable} in INC-10. */
-	private static final Set<AppointmentStatus> NOTES_EDITABLE = EnumSet.of(AppointmentStatus.CHECKED_IN,
-			AppointmentStatus.IN_PROGRESS, AppointmentStatus.ON_HOLD);
-
 	private final AppointmentRepository appointmentRepository;
 
 	private final PetService petService;
@@ -42,12 +37,15 @@ public class AppointmentService {
 
 	private final CurrentUser currentUser;
 
+	private final AppointmentStateMachine stateMachine;
+
 	public AppointmentService(AppointmentRepository appointmentRepository, PetService petService,
-			EmployeeService employeeService, CurrentUser currentUser) {
+			EmployeeService employeeService, CurrentUser currentUser, AppointmentStateMachine stateMachine) {
 		this.appointmentRepository = appointmentRepository;
 		this.petService = petService;
 		this.employeeService = employeeService;
 		this.currentUser = currentUser;
+		this.stateMachine = stateMachine;
 	}
 
 	/** Books an appointment for the pet. The current user becomes the responsible admin. */
@@ -101,17 +99,20 @@ public class AppointmentService {
 				.map(AppointmentResponse::from);
 	}
 
-	/** Updates the clinical notes. Only the assigned VET may do so, and only while the status allows editing. */
+	/**
+	 * Updates the clinical notes. Checks run in this order: 404 (no such appointment), 403 (not the assigned VET), 400
+	 * (no field given), 409 (status does not allow editing).
+	 */
 	@Transactional
 	public AppointmentResponse updateClinicalNotes(Long id, ClinicalNotesRequest request) {
-		if (request.anamnesis() == null && request.diagnosis() == null && request.examinationNotes() == null) {
-			throw new BadRequestException("At least one of anamnesis, diagnosis or examinationNotes must be provided");
-		}
 		Appointment appointment = find(id);
 		if (!isAssignedVet(appointment)) {
 			throw new AccessDeniedException("Only the assigned veterinarian can edit the clinical notes");
 		}
-		if (!NOTES_EDITABLE.contains(appointment.getStatus())) {
+		if (request.anamnesis() == null && request.diagnosis() == null && request.examinationNotes() == null) {
+			throw new BadRequestException("At least one of anamnesis, diagnosis or examinationNotes must be provided");
+		}
+		if (!stateMachine.isEditable(appointment.getStatus())) {
 			throw new ConflictException("Clinical notes cannot be edited while the appointment is " + appointment.getStatus());
 		}
 		if (request.anamnesis() != null) {

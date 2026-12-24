@@ -485,6 +485,62 @@ class AppointmentControllerTest {
 	}
 
 	@Test
+	void returns404ForAnEmptyClinicalNotesBodyOnAMissingAppointment() throws Exception {
+		patchNotes(testUsers.vetBearer(), 999_999_999L, "{}")
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.status").value(404));
+	}
+
+	@Test
+	void returns403ForAnEmptyClinicalNotesBodyFromAVetWhoIsNotAssigned() throws Exception {
+		Appointment appointment = saveAppointment(savePet(), testUsers.createVet(),
+				LocalDateTime.of(2030, 1, 15, 10, 0), AppointmentStatus.IN_PROGRESS);
+
+		patchNotes(testUsers.vetBearer(), appointment.getId(), "{}")
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.status").value(403));
+	}
+
+	@Test
+	void returns403BeforeReportingANonEditableStatusToAVetWhoIsNotAssigned() throws Exception {
+		Appointment appointment = saveAppointment(savePet(), testUsers.createVet());
+
+		patchNotes(testUsers.vetBearer(), appointment.getId(), "{\"diagnosis\":\"X\"}")
+				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void returns400ForAnEmptyClinicalNotesBodyFromTheAssignedVetInEveryEditableStatus() throws Exception {
+		Employee vet = testUsers.createVet();
+		for (AppointmentStatus editable : new AppointmentStatus[] { AppointmentStatus.CHECKED_IN,
+				AppointmentStatus.IN_PROGRESS, AppointmentStatus.ON_HOLD }) {
+			Appointment appointment = saveAppointment(savePet(), vet, LocalDateTime.of(2030, 1, 15, 10, 0), editable);
+
+			patchNotes(testUsers.bearer(vet), appointment.getId(), "{}")
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.status").value(400));
+		}
+	}
+
+	@Test
+	void returns400BeforeReportingANonEditableStatusForAnEmptyClinicalNotesBody() throws Exception {
+		Employee vet = testUsers.createVet();
+		Appointment appointment = saveAppointment(savePet(), vet);
+
+		patchNotes(testUsers.bearer(vet), appointment.getId(), "{}").andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void returns409ForAValidClinicalNotesBodyInBookedStatus() throws Exception {
+		Employee vet = testUsers.createVet();
+		Appointment appointment = saveAppointment(savePet(), vet);
+
+		patchNotes(testUsers.bearer(vet), appointment.getId(), "{\"diagnosis\":\"X\"}")
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+	}
+
+	@Test
 	void appointmentsOfDeactivatedVetStayReadable() throws Exception {
 		Employee vet = testUsers.createVet();
 		Appointment appointment = saveAppointment(savePet(), vet);
