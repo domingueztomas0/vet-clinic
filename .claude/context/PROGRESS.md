@@ -144,3 +144,21 @@ Orchestrator: INC-04 committed after 1 attempt(s); review Medium findings: none
 - Blockers: none
 
 Orchestrator: INC-05 committed after 1 attempt(s); review Medium findings: client-controlled `Pageable` sort has no mapping for Spring Data `PropertyReferenceException` (an unknown `?sort=` property likely returns 500 instead of 400; applies to all list endpoints, candidate for INC-15 hardening)
+
+## INC-06: Service and Medication price lists CRUD
+- Result: completed
+- Files changed: src/main/java/com/tomas/vetclinic/catalog/ (ServiceItem, Medication, ServiceItemRepository, MedicationRepository, ServiceItemRequest/Response, MedicationRequest/Response, ServiceItemService, MedicationService, ServiceItemController, MedicationController); src/test/java/com/tomas/vetclinic/catalog/ (ServiceItemControllerTest, MedicationControllerTest, CatalogRepositoryTest); .claude/context/PLAN.md (INC-06 status); .claude/context/PROGRESS.md
+- Tests run: `./mvnw test -Dtest=ServiceItemControllerTest,MedicationControllerTest,CatalogRepositoryTest`: 26 tests, 0 failures. `./mvnw verify`: 120 tests, 0 failures, BUILD SUCCESS.
+- Completion criteria:
+  - [x] An ADMIN can create, read, update, list and delete both catalogs (evidence: adminCreatesServiceAndReadsItBack, updateChangesFieldsAndAllowsKeepingOwnCode, listPaginatesAndFiltersByNameIgnoringCase, adminDeletesServiceWith204AndItIsGone, and the same tests in MedicationControllerTest)
+  - [x] A duplicate code or SKU returns 409; a negative price or blank name returns 400 (evidence: returns409NamingTheCodeWhenCodeAlreadyExists, returns409NamingTheSkuWhenSkuAlreadyExists, updateReturns409WhenCodeBelongsToAnotherService..., updateReturns409WhenSkuBelongsToAnotherMedication..., returns400WhenNameIsBlankOrPriceNegativeOrDurationBelowOne, returns400WhenNameBlankOrPriceNegativeOrFieldsMissing)
+  - [x] A VET can read but gets 403 on writes (evidence: vetCanReadButGets403OnPostPutAndDelete in both controller tests)
+  - [x] `./mvnw verify` passes (evidence: 120 tests, 0 failures)
+- Decisions:
+  - Package `catalog`; entities `ServiceItem` (table `services`) and `Medication` (table `medications`), explicit `@Index` on `name` for both; unique code/SKU via `@Column(unique = true)`. Money is `BigDecimal` precision 12, scale 2 with `@DecimalMin("0.00")` and `@Digits(integer = 10, fraction = 2)`; durationMinutes uses `@Min(1)`.
+  - DELETE is a hard delete answered with 204 No Content. Services delete with `delete` plus `flush` inside the transaction and translate `DataIntegrityViolationException` into a `ConflictException` (409) naming the code or SKU, so the FK check works as soon as INC-12 adds referencing tables. No explicit reference check was added (INC-12). The 409 path is tested with a temporary FK table created through `JdbcTemplate` and dropped in a `finally`.
+  - `name` filter is optional, case-insensitive contains (`findByNameContainingIgnoreCase`); a blank filter means no filter. Code, SKU, name and dosageForm are trimmed. Default sort by id, default size 20. Medication `dosageForm` is a required free-text string (max 100), not an enum, since TASK.md does not fix the values.
+  - Existing unrelated `?sort=bogus` handling is left for INC-15, as noted in the INC-05 review.
+- Blockers: none
+
+Orchestrator: INC-06 committed after 1 attempt(s); review Medium findings: none

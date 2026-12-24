@@ -147,7 +147,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 3 (Pet), 5.8, 6.1, 7 (pets CRUD), 8 (indexes on pet chip number and pet name), Acceptance 4
 
 ### INC-06: Service and Medication price lists CRUD
-- Status: pending
+- Status: completed
 - Goal: Provide the price-list catalog that line items and prescriptions will reference.
 - Depends on: INC-02
 - Scope:
