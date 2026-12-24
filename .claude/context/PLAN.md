@@ -182,7 +182,7 @@ Each point below is a decision where TASK.md is ambiguous. Please review them.
 - Covers: 6.6, 7 (search endpoint), Acceptance 9 (search part), 11
 
 ### INC-08: Audit log infrastructure and read endpoint
-- Status: pending
+- Status: completed
 - Goal: Provide the reusable audit service that later increments call, and the ADMIN-only endpoint to read it.
 - Depends on: INC-02
 - Scope:

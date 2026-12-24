@@ -183,3 +183,23 @@ Orchestrator: INC-06 committed after 1 attempt(s); review Medium findings: none
 - Blockers: none
 
 Orchestrator: INC-07 committed after 1 attempt(s); review Medium findings: (1) each result list is silently capped at 50 with no truncation flag or pagination (Assumption 6 says lists are paginated; candidate for a `truncated` flag in INC-15); (2) `owners[].pets` is the owner's full active pet list, a different shape from the top-level `pets` list, worth documenting; (3) contains matches on lower(...) cannot use the name or phone indexes (known limit, no action)
+
+## INC-08: Audit log infrastructure and read endpoint
+- Result: completed
+- Files changed: src/main/java/com/tomas/vetclinic/common/ClockConfig.java (new), src/main/java/com/tomas/vetclinic/audit/{AuditAction,AuditLog,AuditLogRepository,AuditService,AuditLogResponse,AuditLogController}.java (new), src/test/java/com/tomas/vetclinic/security/TestUsers.java (added `runAs`), src/test/java/com/tomas/vetclinic/audit/{AuditServiceTest,AuditLogControllerTest}.java (new)
+- Tests run: `./mvnw test -Dtest=AuditServiceTest,AuditLogControllerTest`: 13 tests, 0 failures; `./mvnw verify`: 145 tests, 0 failures
+- Completion criteria:
+  - [x] `AuditService.record` inside a transaction as a given user persists one row with the correct employee and a non-null timestamp (evidence: AuditServiceTest.recordPersistsOneRowWithTheActingEmployeeAndATimestamp)
+  - [x] If the surrounding transaction rolls back, no audit row remains (evidence: AuditServiceTest.recordLeavesNoRowWhenTheSurroundingTransactionRollsBack; also recordRefusesToRunOutsideATransaction)
+  - [x] ADMIN queries `GET /api/audit-logs?entityType=...&entityId=...` and sees only matching rows; VET gets 403; no token gets 401 (evidence: AuditLogControllerTest.adminSeesOnlyRowsMatchingEntityTypeAndEntityId, returns403ForVet, returns401WithoutToken)
+  - [x] `./mvnw verify` passes (evidence: 145 tests, 0 failures)
+- Decisions:
+  - `Clock` bean (`Clock.systemUTC()`) lives in `common.ClockConfig`; INC-13 reuses it.
+  - `AuditAction` is an enum (STATUS_CHANGE, STATUS_ROLLBACK, LINE_ITEM_ADDED, LINE_ITEM_REMOVED, PAYMENT_REGISTERED), stored as string. `entityType` is a free string (for example "APPOINTMENT"). Later increments call `auditService.record(String entityType, Long entityId, AuditAction action, String oldValue, String newValue)`.
+  - `AuditLog` is standalone (not a `BaseEntity`), annotated `@Immutable`, all columns `updatable = false`, no setters. `AuditLogRepository` extends plain `Repository` (only `save` and `search`), so no update or delete is exposed. Table `audit_logs`, index `idx_audit_logs_entity (entity_type, entity_id)`. Actor stored as `employeeId` and `employeeUsername` snapshot columns (no FK). `oldValue` and `newValue` are up to 2000 chars.
+  - `record` is `@Transactional(propagation = MANDATORY)`: calling it without an active transaction throws `IllegalTransactionStateException`, so callers must be transactional services.
+  - `GET /api/audit-logs` (class-level `hasRole('ADMIN')`): filters `entityType`, `entityId`, `action`, `employeeId`, `from`, `to` (`Instant`, ISO-8601; inclusive bounds). Default page size 20, ordered `timestamp desc, id desc` in the JPQL (a client `sort` param would only be appended as a tie-breaker). Invalid `from`, `action` or `entityId` gives 400 via the type-mismatch handler; `from` after `to` gives 400 via `BadRequestException`. Nullable-parameter JPQL works on H2 including `Instant` and enum parameters.
+  - Test helper: `TestUsers.runAs(Employee, Supplier<T>)` sets a `JwtAuthenticationToken` with `sub`, `employeeId`, `role` claims and restores the previous context afterwards (a single Supplier overload to avoid lambda ambiguity; return null for void blocks).
+- Blockers: none
+
+Orchestrator: INC-08 committed after 1 attempt(s); review Medium findings: (1) `GET /api/audit-logs?sort=bogus` likely returns 500 (the sort-handling gap already queued for INC-15; include this endpoint in that sweep); (2) append-only is enforced only at Java level (@Immutable, plain Repository, no setters), not by the database, which is acceptable for scope
